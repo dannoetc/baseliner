@@ -3578,6 +3578,150 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260327-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-27 17:39 UTC`
+- Last updated: `2026-03-27 17:56 UTC`
+- Reported by: `operator review`
+- Owner: `codex`
+- Area: `Incident Center triage UI / Action State rail`
+- Environment: `tenant admin UI`, `Incident Center`, DB Check screenshot review
+
+#### Symptoms
+- The `Action State` rail in Incident Center triage can render a large number of full queue cards inline.
+- On DB Check, the reported state showed `43` scoped queue items, including `33` `Needs Operator Action` remediation-failed cards.
+- The right rail stretched the page vertically, making the selected incident detail harder to keep in view.
+- Queue cards were hard to scan because badges, helper copy, metadata, and small labels competed at similar visual weight.
+
+#### Reproduction
+1. Open `Incident Center` on a tenant with repeated remediation failures tied to the selected incident or selected device scope.
+2. Select an incident whose scoped queue includes many pending non-approval items.
+3. Observe `Action State` on the triage tab.
+4. Note that the rail renders each queued item as a full card, without an overflow cap or summary mode.
+5. Compare the triage tab to `Queue Console` and observe that triage is duplicating queue detail inline instead of acting as a summary surface.
+
+#### Evidence
+- User screenshot captured locally:
+  - `.artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg`
+- Screenshot shows:
+  - `Action State` count `43`
+  - `Awaiting Operator Approval` count `0`
+  - `Needs Operator Action` count `33`
+  - repeated `Remediation failed` cards dominating the right rail
+- Current code paths support the reported behavior:
+  - `ui/src/pages/IncidentCenterPage.tsx`
+    - `scopedQueueByStage.needsOperatorAction` renders all pending non-approval items inline
+    - only `Recently Closed` is capped with `.slice(0, 6)`
+  - `ui/src/pages/IncidentCenterPage.module.css`
+    - `.actionPane` is a fixed-width `340px` rail with no explicit high-volume containment strategy
+- Existing queue detail already has a dedicated tab:
+  - `ui/src/pages/IncidentCenterPage.tsx`
+    - `Queue Console`
+
+#### Impact
+- Triage slows down because the incident evidence workspace no longer dominates the page.
+- Operators must scroll through queue noise inside triage to stay oriented on the selected incident.
+- The product currently duplicates queue comprehension across triage and `Queue Console`, weakening both surfaces.
+
+#### Root Cause
+- The `Action State` rail evolved into a second queue-detail surface instead of staying a bounded support rail.
+- Pending non-approval queue items are rendered as full cards with no summary-first overflow strategy.
+- Card typography and metadata density were not reduced when queue detail was moved into the triage surface.
+
+#### Resolution
+- Implemented the accepted cleanup plan in:
+  - `ui/src/pages/IncidentCenterPage.tsx`
+  - `ui/src/pages/IncidentCenterPage.module.css`
+  - `ui/src/pages/IncidentCenterPage.test.tsx`
+  - `ui/e2e/incident-center.visual.spec.ts`
+- Product changes:
+  - `Action State` is now a bounded support rail with count-first buckets and sampled inline queue items
+  - non-approval queue overflow is collapsed behind `Show more` plus a direct `Queue Console` handoff
+  - triage cards for non-approval queue items now use a compressed headline + metadata treatment instead of the previous full-card stack
+  - queue-stage classification is shared so triage and Queue Console use the same bucket logic
+  - the Playwright visual spec now targets `Queue Console` and exercises a heavy-queue state
+- Design/implementation record:
+  - `ops/coordination/review-results/2026-03-27-incident-center-first-class-synthesis.json`
+  - `docs/status/incident-center-first-class-review-2026-03-27.md`
+
+#### Verification
+- Local screenshot review using the linked user capture and existing Incident Center audit captures
+- Code inspection of:
+  - `ui/src/pages/IncidentCenterPage.tsx`
+  - `ui/src/pages/IncidentCenterPage.module.css`
+- Local verification:
+  - `npm --prefix /opt/baseliner/ui run build` -> `pass`
+  - `cd /opt/baseliner/ui && npx vitest run src/pages/IncidentCenterPage.test.tsx --reporter=basic` -> `pass`
+  - `cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts` -> `pass`
+
+### BUG-20260327-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-27 15:40 UTC`
+- Last updated: `2026-03-27 16:24 UTC`
+- Reported by: `operator review`
+- Owner: `codex`
+- Area: `Incident Center triage workflow / remediation queue visibility`
+- Environment: `tenant admin UI`, `Incident Center`
+
+#### Symptoms
+- Incident cards were single-select only, so acknowledging or assigning repeated incidents required drilling into each card one by one.
+- Queue items such as `remediation failed` or approval requests did not explain the actual action, target, or requestor clearly enough for an operator to approve or reject confidently.
+- `Pending decisions` and raw tokens such as `device.health` or manual `resource_id` entry made the response workflow feel disconnected from the actual incident context.
+- `New Remediation` defaulted to catalog-first raw resource entry instead of starting from the selected incident or recommendation context.
+
+#### Reproduction
+1. Open `Incident Center` with a tenant that has multiple active incidents and queued remediation/approval items.
+2. Attempt to select multiple incidents for bulk acknowledgement, assignment, suppression, or resolution.
+3. Open queue items that require approval or show failed remediation and observe that the rendered card does not clearly state what action will run, on which target, or who requested it.
+4. Open `Remediation Catalog -> New Remediation` and note that the default path requires raw resource entry instead of incident-driven context.
+
+#### Evidence
+- Pre-fix Incident Center behavior relied on single incident selection and separate queue/catalog tabs with weak linkage between:
+  - incident selection
+  - approval/failure queue items
+  - remediation launch context
+- Queue cards rendered raw or ambiguous titles without normalized resource labels or explicit target/requestor metadata.
+- Operator feedback explicitly called out:
+  - missing bulk incident actions
+  - weak `Pending decisions` wording
+  - lack of visible linkage between incidents and queued/running actions
+  - raw `device.health`/resource identifier presentation
+
+#### Impact
+- Operators had to reconstruct the incident-to-action chain manually, which slowed triage and made approval decisions harder to trust.
+- Multi-incident response work remained high-friction even when the required action was the same across several incidents.
+- Remediation catalog entry encouraged raw identifier input in common flows instead of using known incident context.
+
+#### Root Cause
+- Incident stream, queue presentation, and remediation catalog entry evolved as adjacent surfaces instead of one coherent response workspace.
+- Queue payloads did not expose enough human-readable metadata for the UI to explain target and requestor context.
+- Label formatting and remediation seeding were not centralized, so UI text leaked implementation tokens into the operator path.
+
+#### Resolution
+- Added queue metadata to the Incident Center API in:
+  - `server/src/baseliner_server/api/v1/admin/incident_center.py`
+  - `server/src/baseliner_server/schemas/incident_center.py`
+- Updated Incident Center UI to:
+  - support checkbox-based incident selection and bulk actions
+  - add a persistent `Action State` rail on the triage surface
+  - normalize resource/workflow labels such as `device.health -> Device Health`
+  - rewrite queue card copy around explicit action intent, target, requestor, and reason
+  - seed `New Remediation` from the selected incident/recommendation context while keeping raw resource entry as an advanced fallback
+- Added regression coverage in:
+  - `server/tests/test_incident_center_api.py`
+  - `ui/src/pages/IncidentCenterPage.test.tsx`
+
+#### Verification
+- Automated: `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_incident_center_api.py`
+- Automated: `cd /opt/baseliner/ui && npx vitest run src/pages/IncidentCenterPage.test.tsx --reporter=basic`
+- Automated: `cd /opt/baseliner/ui && npx tsc --noEmit --pretty false`
+- Automated: `git diff --check`
+- Result: `pass`
+
 ### BUG-20260326-001
 
 - Status: `resolved`

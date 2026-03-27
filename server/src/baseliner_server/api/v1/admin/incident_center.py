@@ -353,15 +353,18 @@ def _to_queue_item(
 ) -> IncidentCenterActionQueueItem:
     incident_id = str(row.incident_id) if row.incident_id else None
     device_id = None
+    target_label = None
     if row.incident_id:
         incident = db.get(IncidentRecord, row.incident_id)
         if incident:
             entity = dict(incident.entity_json or {})
             device_id = entity.get("device_id")
+            target_label = entity.get("hostname") or device_id
     if device_id is None and row.playbook_run_id:
         pb = db.get(RemediationPlaybookRun, row.playbook_run_id)
         if pb:
             device_id = str(pb.device_id)
+            target_label = target_label or device_id
     assignee = (row.assignee or "").strip()
     if assignee:
         identity = list_tenant_member_identities(
@@ -371,6 +374,16 @@ def _to_queue_item(
             (identity.get("display_name") if identity else None)
             or (identity.get("email") if identity else None)
             or assignee
+        )
+    requested_by = (row.requested_by or "").strip()
+    if requested_by:
+        identity = list_tenant_member_identities(
+            db, tenant_id=row.tenant_id, user_ids={requested_by}
+        ).get(requested_by)
+        requested_by = (
+            (identity.get("display_name") if identity else None)
+            or (identity.get("email") if identity else None)
+            or requested_by
         )
     return IncidentCenterActionQueueItem(
         item_id=str(row.id),
@@ -382,7 +395,9 @@ def _to_queue_item(
         remediation_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         playbook_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         device_id=device_id,
+        target_label=target_label,
         assignee=assignee or None,
+        requested_by=requested_by or None,
         created_at=row.created_at,
         updated_at=row.updated_at,
         reason=row.reason,

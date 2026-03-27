@@ -391,6 +391,19 @@ Backlog for deferred engineering follow-ups.
     - Incident Center remains usable on narrow/mobile widths without layout traps
     - key triage/detail interactions are keyboard-usable and regression-covered
 
+- [x] Implement the Incident Center first-class cleanup plan from the 2026-03-27 review synthesis
+  - Scope:
+    - turn `Action State` into a bounded, count-first support rail instead of a full inline queue surface
+    - keep only a small inline sample of queue items in triage and hand overflow into `Queue Console`
+    - restore evidence-first hierarchy so the selected incident workspace dominates the first screenful
+    - compress queue-card typography and metadata so one dominant line leads each card
+    - repair `ui/e2e/incident-center.visual.spec.ts` for the `Queue Console` label and add a heavy-queue fixture
+  - Acceptance:
+    - `ops/coordination/review-results/2026-03-27-incident-center-first-class-synthesis.json` is implemented without expanding into a redesign
+    - high-volume Action State scenarios stay bounded in triage
+    - `cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts` passes with a heavy-queue case
+    - updated visual evidence proves triage remains incident-led even when queue depth spikes
+
 - [ ] Finish operator-notification parity on top of the shared response model
   - Scope:
     - persist server-side read/unread state for `/api/v1/admin/notifications`

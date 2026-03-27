@@ -195,6 +195,8 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
         None,
     )
     assert queue_item is not None
+    assert queue_item["target_label"] == "ic-C1"
+    assert queue_item["requested_by"]
 
     approved = client.post(
         f"/api/v1/admin/incident-center/action-queue/{queue_item['item_id']}/approve",

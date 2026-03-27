@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "claude",
+  "round": 1,
+  "role": "proposal",
+  "packet": "ops/coordination/review-packets/2026-03-27-incident-center-first-class-review.json",
+  "summary": "The current triage surface is no longer evidence-led. Action State behaves like a second queue application inside the triage tab, so high-volume remediation failures overwhelm the viewport, duplicate Queue Console, and pull attention away from the selected incident.",
+  "intent": {
+    "primary_user": "incident response operator",
+    "primary_job": "Understand the selected incident quickly, decide the next action, and move into full queue management only when needed.",
+    "experience_goal": "Calm, evidence-led, operator-dense, and structurally honest about where queue management belongs.",
+    "must_preserve": [
+      "existing product color system",
+      "existing Incident Center tabs",
+      "current Mantine component foundation"
+    ],
+    "avoid": [
+      "route redesign",
+      "backend queue-model rewrites",
+      "gratuitous visual decoration"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "IncidentCenterTriage",
+      "category": "scale",
+      "severity": "S3",
+      "problem": "Action State is vertically unbounded because scoped pending non-approval items render as full cards with no cap or compression.",
+      "evidence": {
+        "user_report": [
+          "Action State has 33 actions on DB Check and it stretches the page to infinity."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx",
+          "ui/src/pages/IncidentCenterPage.module.css"
+        ]
+      },
+      "impact": "The triage view stops behaving like a stable three-column workspace and turns into a long vertical scroll, slowing incident review.",
+      "design_principle": "Support rails must stay bounded under high-volume states."
+    },
+    {
+      "id": "F-02",
+      "screen": "IncidentCenterTriage",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "The selected incident detail loses visual primacy because the right rail tries to show too much queue detail inline.",
+      "evidence": {
+        "user_report": [
+          "It's hard to read what's in the cards, it's just messy."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-command-deck.png",
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "Operators spend more time scanning queue noise than reading the evidence that justifies a triage decision.",
+      "design_principle": "The primary work surface must lead the eye before supporting context."
+    },
+    {
+      "id": "F-03",
+      "screen": "IncidentCenterTriage",
+      "category": "consistency",
+      "severity": "S3",
+      "problem": "Action State duplicates queue comprehension that already exists in Queue Console, creating two queue experiences with different density and emphasis.",
+      "evidence": {
+        "user_report": [
+          "There is already a separate queue surface."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-queue.png"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "Operators have to reconcile triage and queue views mentally instead of trusting each surface to do one job well.",
+      "design_principle": "Do not duplicate a secondary workflow inside the primary workflow surface."
+    },
+    {
+      "id": "F-04",
+      "screen": "ActionStateCard",
+      "category": "typography",
+      "severity": "S3",
+      "problem": "Each queue card stacks badges, helper copy, metadata lines, and micro-labels at similar weight, so the failure reason is not immediately legible.",
+      "evidence": {
+        "user_report": [
+          "Lots of fonts.",
+          "It's hard to read what's in the cards."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "The operator cannot parse the card headline and disposition at a glance, which defeats the purpose of a support rail.",
+      "design_principle": "One card should have one dominant message."
+    },
+    {
+      "id": "F-05",
+      "screen": "IncidentCenterVerification",
+      "category": "test_gap",
+      "severity": "S4",
+      "problem": "The checked-in visual spec still expects the older tab label and does not model high-volume Action State behavior.",
+      "evidence": {
+        "user_report": [
+          "Current visual verification did not match the renamed queue tab."
+        ],
+        "screenshots": [],
+        "code": [
+          "ui/e2e/incident-center.visual.spec.ts"
+        ]
+      },
+      "impact": "The main visual guardrail cannot currently prove the triage/queue contract or catch future overflow regressions.",
+      "design_principle": "A visual test should reflect the actual interaction model before it is used as a gate."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "IncidentCenterTriage",
+      "priority": "now",
+      "change": "Turn Action State into a bounded support rail: keep status buckets visible, show at most a small inline sample per bucket, and move overflow into a disclosure or a direct Queue Console handoff.",
+      "why": "This preserves queue awareness without letting queue volume overpower the triage workspace.",
+      "constraints": [
+        "Do not add a new route.",
+        "Keep Queue Console as the full queue-management surface."
+      ],
+      "acceptance": [
+        "Action State stays bounded with dozens of scoped queue items.",
+        "The rail communicates queue pressure without rendering every item inline."
+      ],
+      "playwright_checks": [
+        "Add a high-volume queue fixture and confirm triage stays within one stable viewport layout."
+      ]
+    },
+    {
+      "id": "P-02",
+      "screen": "IncidentCenterTriage",
+      "priority": "now",
+      "change": "Reassert evidence-first hierarchy by making the center detail workspace the dominant reading path and reducing the action rail to secondary density.",
+      "why": "The triage tab should read selected incident -> next action -> related queue pressure, not selected incident -> another queue page.",
+      "constraints": [
+        "Keep the stream/detail split.",
+        "Avoid broad IA changes."
+      ],
+      "acceptance": [
+        "The selected incident title, proof/evidence, and next action lead the first screenful.",
+        "The right rail reads as supporting context, not the primary focal area."
+      ],
+      "playwright_checks": [
+        "Triage screenshot clearly centers the selected incident workspace even when queue counts are high."
+      ]
+    },
+    {
+      "id": "P-03",
+      "screen": "ActionStateCard",
+      "priority": "now",
+      "change": "Compress queue cards to one headline, one muted metadata line, and one status treatment; drop repeated helper copy and low-value micro-labels from the default view.",
+      "why": "The operator needs to identify the action/problem quickly, not read a small stack of equally weighted text.",
+      "constraints": [
+        "Stay within the current type scale and color system."
+      ],
+      "acceptance": [
+        "The card headline and status are legible at a glance.",
+        "Secondary metadata no longer competes with the primary failure/action label."
+      ],
+      "playwright_checks": [
+        "Queue cards remain readable in triage and Queue Console screenshots at 1440x900."
+      ]
+    },
+    {
+      "id": "P-04",
+      "screen": "IncidentCenterQueue",
+      "priority": "next",
+      "change": "Align triage and Queue Console semantics so triage shows summary-level buckets while Queue Console remains the place for full queue item inspection and action handling.",
+      "why": "This removes conceptual duplication and gives each tab a clear job.",
+      "constraints": [
+        "Do not change queue state semantics or backend contracts."
+      ],
+      "acceptance": [
+        "Queue Console retains the full queue detail model.",
+        "Triage no longer mirrors Queue Console card-for-card."
+      ],
+      "playwright_checks": [
+        "Queue tab and triage tab read as related but intentionally different surfaces."
+      ]
+    },
+    {
+      "id": "P-05",
+      "screen": "IncidentCenterVerification",
+      "priority": "now",
+      "change": "Update the Incident Center visual spec to match the current Queue Console tab label and add a high-volume Action State regression case.",
+      "why": "The cleanup needs a working visual guardrail that proves the overflow strategy instead of silently drifting again.",
+      "constraints": [
+        "Keep the spec focused on operator-visible layout states."
+      ],
+      "acceptance": [
+        "The spec targets the current tab names.",
+        "A high-volume queue state is exercised in automation."
+      ],
+      "playwright_checks": [
+        "cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts"
+      ]
+    }
+  ],
+  "challenges_to_prior": [],
+  "open_questions": [
+    "Should Action State inline samples be scoped to the selected incident only, or to the current selection set when multiple incidents are bulk-selected?",
+    "Is the best overflow treatment a disclosure per bucket, a fixed-height internal scroll, or both?"
+  ],
+  "next_round_focus": [
+    "Pressure-test whether the rail can stay useful with counts plus sampled items instead of full queue-card duplication.",
+    "Validate that typography compression improves readability without hiding the target or requested-by context operators still need."
+  ]
+}

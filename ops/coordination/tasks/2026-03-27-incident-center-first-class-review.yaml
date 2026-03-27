@@ -1,0 +1,166 @@
+schema_version: 1
+task_id: review-20260327-incident-center-first-class
+kind: ui_review
+status: reviewed_pending_design
+component: ui-incident-center
+review_mode: first-class operator workflow cleanup
+
+owners:
+  prepared_by: codex
+  reviewers:
+    - claude
+    - gemini
+
+dates:
+  created: 2026-03-27
+  updated: 2026-03-27
+
+artifacts:
+  packet_json: ops/coordination/review-packets/2026-03-27-incident-center-first-class-review.json
+  status_snapshot: docs/status/incident-center-first-class-review-2026-03-27.md
+  reviewer_results:
+    claude_round_1: ops/coordination/review-results/2026-03-27-incident-center-first-class-claude-round1.json
+    gemini_round_1: ops/coordination/review-results/2026-03-27-incident-center-first-class-gemini-round1.json
+    codex_synthesis: ops/coordination/review-results/2026-03-27-incident-center-first-class-synthesis.json
+
+summary:
+  purpose: Review the current Incident Center triage surface using the repo UI-review workflow and produce an implementation-ready cleanup plan that moves the page toward a first-class Incident Center model.
+  primary_users:
+    - tenant operators triaging repeated endpoint failures
+    - admins approving or rejecting queued remediation work
+  why_now: The current Action State rail and card hierarchy are making triage harder instead of easier, especially on DB Check where queued remediation failures stretch the page and bury the actual incident evidence.
+
+scope:
+  in_scope:
+    - ui/src/pages/IncidentCenterPage.tsx
+    - ui/src/pages/IncidentCenterPage.module.css
+    - ui/src/pages/IncidentCenterPage.test.tsx
+    - ui/e2e/incident-center.visual.spec.ts
+  out_of_scope:
+    - product-wide color palette changes
+    - backend queue-model redesign
+    - new routes outside the existing Incident Center tabs
+  adjacent_components:
+    - ui/src/pages/DashboardPage.tsx
+    - ui/src/pages/incidentCenterQueryState.ts
+    - docs/status/ui-polish-2026-03-11.md
+    - docs/status/incident-center-queue-convergence-2026-03-27.md
+
+key_paths:
+  implementation:
+    - ui/src/pages/IncidentCenterPage.tsx
+    - ui/src/pages/IncidentCenterPage.module.css
+  tests:
+    - ui/src/pages/IncidentCenterPage.test.tsx
+    - ui/e2e/incident-center.visual.spec.ts
+  docs:
+    - ops/coordination/ui-review-prompts.md
+    - docs/status/ui-polish-2026-03-11.md
+    - docs/status/incident-center-queue-convergence-2026-03-27.md
+  ops:
+    - npm --prefix /opt/baseliner/ui run build
+    - cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts
+
+inputs:
+  bugs:
+    - BUG-20260327-002
+  backlog:
+    - TODO.md: implement the Incident Center first-class cleanup plan from the 2026-03-27 review synthesis
+  docs:
+    - .artifacts/ui-audit/incident-center-command-deck.png
+    - .artifacts/ui-audit/incident-center-queue.png
+    - .artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg
+
+verification:
+  local:
+    - npm --prefix /opt/baseliner/ui run build
+    - cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts
+  live:
+    - User screenshot from Imgur album https://imgur.com/a/CGn0HVN captured locally as .artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg
+    - Screenshot shows Action State count 43 with Needs Operator Action count 33 on DB Check, dominated by repeated remediation-failed cards
+  signoff_evidence:
+    - structured Claude and Gemini review outputs saved under ops/coordination/review-results/
+    - final synthesis saved under ops/coordination/review-results/2026-03-27-incident-center-first-class-synthesis.json
+    - status snapshot recorded in docs/status/
+    - BUGS.md and TODO.md updated with the agreed cleanup scope
+
+review_lenses:
+  resource_paths:
+    - triage tab reading order across stream, detail workspace, and Action State rail
+    - queue-card density when one incident scope fans out into many remediation failures
+    - distinction between the triage workspace and the dedicated Queue Console tab
+  scale_questions:
+    - Does the triage view still work when one incident or device has dozens of related queue items?
+    - Can an operator identify current incident evidence and next action without scanning three competing columns?
+  legacy_paths:
+    - right-rail Action State rendering of all pending non-approval items without caps or compression
+    - badge-heavy microcopy and repeated metadata blocks that dilute hierarchy
+  stub_paths:
+    - visual spec still asserts older tab labels and may lag the current triage model
+
+known_risks:
+  - The Action State rail currently renders every scoped pending non-approval item, so high-volume tenants can make triage vertically unbounded.
+  - The triage tab duplicates queue comprehension that already exists in the Queue Console tab, creating two competing queue experiences with different density.
+  - The page uses too many small badges, labels, and helper lines at similar visual weight, which makes important evidence cards harder to scan.
+
+ui_review:
+  primary_user: incident response operator
+  jobs_to_be_done:
+    - understand the selected incident and its evidence within one screenful
+    - decide whether to resolve, acknowledge, assign, suppress, or launch remediation without losing context
+    - see that related queued work exists without reading dozens of repeated queue cards inline
+    - move into the full queue surface only when detailed queue management is actually needed
+  experience_goal: Calm, evidence-led, operator-dense, and structurally honest about where queue management belongs.
+  constraints:
+    - Keep the existing product color system and Mantine foundation.
+    - Do not introduce a redesign or decorative visual treatment changes.
+    - Favor hierarchy, grouping, density, and copy fixes over route or data-model churn.
+    - Preserve the dedicated Queue Console tab as the place for full queue inspection.
+  targets:
+    - screen: IncidentCenterTriage
+      route: /incident-center?tab=triage
+      screenshots:
+        - .artifacts/ui-audit/incident-center-command-deck.png
+        - .artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg
+      complaints:
+        - Action State can show 33 remediation-failed cards and stretch the page to infinity.
+        - Cards are hard to read because metadata, badges, and helper copy all fight at once.
+        - The page feels messy and uses too many typographic voices.
+        - The selected incident evidence no longer leads the eye once queue volume spikes.
+    - screen: IncidentCenterQueue
+      route: /incident-center?tab=queue
+      screenshots:
+        - .artifacts/ui-audit/incident-center-queue.png
+      complaints:
+        - Queue Console already exists, so the triage tab should not try to render the same level of queue detail inline.
+        - Pending, running, and closed queue states need consistent summarization between triage and queue views.
+  observed_issues:
+    - id: UI-IC-001
+      severity: S3
+      summary: Action State is unbounded in the triage tab because pending non-approval items render as full cards with no cap, folding, or overflow strategy.
+    - id: UI-IC-002
+      severity: S3
+      summary: Triage currently has three competing columns of medium-density information, so the selected incident evidence loses primacy.
+    - id: UI-IC-003
+      severity: S3
+      summary: Queue cards and detail cards rely on too many badges, labels, and low-contrast helper lines at similar weight, weakening typography hierarchy.
+    - id: UI-IC-004
+      severity: S4
+      summary: The checked-in Playwright spec no longer matches the current Queue Console tab label and is not a trustworthy signoff gate until updated.
+  playwright:
+    pre_pass:
+      - command: npm --prefix /opt/baseliner/ui run build
+        result: pass
+      - command: cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts
+        result: fail
+        notes:
+          - The current spec timed out waiting for tab name "Action Queue".
+          - The UI currently labels that tab "Queue Console".
+    post_pass:
+      - rerun: cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts
+      - add_or_update_capture: triage tab with high queue volume or collapsed Action State behavior
+  exchange:
+    rounds:
+      - claude_review
+      - gemini_critical_review
+      - codex_synthesis

@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "type": "ui_live_validation_packet",
+  "topic": "incident_center_first_class_live_validation",
+  "date": "2026-03-27",
+  "target_instance": {
+    "name": "dbcheck1771548489",
+    "instance_id": "inst-783131dc",
+    "tenant_id": "b1002faf-9dae-4f94-a233-e9d51224d0aa"
+  },
+  "implementation_scope": [
+    "bounded Action State support rail",
+    "count-first queue buckets",
+    "sampled inline queue cards with Show more disclosure",
+    "Queue Console handoff from triage",
+    "compressed queue card typography",
+    "post-review metadata contrast lift for compact and queue-console cards"
+  ],
+  "live_validation_method": {
+    "ui_build": "local built UI from /opt/baseliner/ui/dist",
+    "runtime_harness": "temporary local proxy serving built assets and forwarding /api to DB Check tenant API",
+    "reason": "avoid localhost-to-tenant CORS while validating updated UI against real tenant data before rollout"
+  },
+  "evidence": {
+    "api_observations": [
+      {
+        "endpoint": "/api/v1/admin/incident-center/incidents?window=24h&limit=5",
+        "result": {
+          "total": 2,
+          "summary": {
+            "critical": 1,
+            "warning": 1,
+            "open": 2
+          },
+          "sample_titles": [
+            "DESKTOP-FTVVO4A",
+            "DESKTOP-B0L3E30"
+          ]
+        }
+      },
+      {
+        "endpoint": "/api/v1/admin/incident-center/action-queue?limit=20",
+        "result": {
+          "total": 20,
+          "dominant_pattern": "pending remediation_failed human_action items"
+        }
+      }
+    ],
+    "playwright_observations": {
+      "triage_state": {
+        "headline": "Operations Command Deck",
+        "action_state_summary": "Showing 3 of 33",
+        "selected_incident": "DESKTOP-FTVVO4A",
+        "selected_incident_detail": "3 failed runs in 24h"
+      },
+      "queue_console_state": {
+        "approval_column": "empty",
+        "queued_running_cards_visible": 2,
+        "closed_queue_items_visible": true
+      }
+    },
+    "screenshots": [
+      "/opt/baseliner/.artifacts/ui-audit-live/incident-center-2026-03-27/triage-live-local-proxy.png",
+      "/opt/baseliner/.artifacts/ui-audit-live/incident-center-2026-03-27/queue-live-local-proxy.png"
+    ]
+  },
+  "review_questions": [
+    "Is this acceptable to push to DB Check as a first-class Incident Center cleanup pass?",
+    "What remaining issues, if any, should block rollout versus be treated as follow-up polish?",
+    "Does the bounded Action State rail now adequately solve the operator complaint about the 33-item stretch state?"
+  ],
+  "known_residuals": [
+    "Queue Console still leaves a large empty approval column when there are no pending approvals.",
+    "No backend changes are in scope for this pass."
+  ]
+}

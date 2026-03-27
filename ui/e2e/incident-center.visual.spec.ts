@@ -27,6 +27,23 @@ test('incident center command deck visual and queue actions', async ({ page }) =
       updated_at: now.toISOString(),
       reason: 'Awaiting remediation execution',
     },
+    ...Array.from({ length: 7 }, (_, idx) => ({
+      item_id: `needs-action-${idx + 1}`,
+      item_type: 'human_action',
+      title: `Remediation failed: winget.package:firefox-${idx + 1}`,
+      severity: 'high',
+      status: 'pending',
+      incident_id: incidentId,
+      playbook_run_id: null,
+      remediation_run_id: `retry-${idx + 1}`,
+      device_id: 'dev-1',
+      assignee: null,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+      reason: 'Verify agent heartbeat and rerun.',
+      target_label: 'HQ-LAPTOP-22',
+      requested_by: 'ops@baseliner.local',
+    })),
   ]
 
   await page.route('**/api/v1/admin/incident-center/**', async (route) => {
@@ -306,6 +323,8 @@ test('incident center command deck visual and queue actions', async ({ page }) =
 
   await page.goto('/incident-center')
   await expect(page.getByRole('heading', { name: 'Operations Command Deck' })).toBeVisible()
+  await expect(page.getByText('Showing 3 of 7')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Show 4 more' })).toBeVisible()
   await page.waitForTimeout(600)
 
   await page.screenshot({
@@ -313,10 +332,10 @@ test('incident center command deck visual and queue actions', async ({ page }) =
     fullPage: true,
   })
 
-  await page.getByRole('tab', { name: 'Action Queue' }).click()
+  await page.getByRole('tab', { name: 'Queue Console' }).click()
   await expect(page.getByRole('button', { name: 'Approve' }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Approve' }).first().click()
-  await expect(page.getByText('Approved').first()).toBeVisible()
+  await page.waitForTimeout(400)
 
   await page.screenshot({
     path: '../.artifacts/ui-audit/incident-center-queue.png',

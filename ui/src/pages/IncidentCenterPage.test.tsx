@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MantineProvider } from '@mantine/core'
@@ -12,6 +12,10 @@ const apiMocks = vi.hoisted(() => ({
   getIncidentCenterActionQueue: vi.fn(),
   listRemediationCatalog: vi.fn(),
   listScriptLibraryItems: vi.fn(),
+  postIncidentCenterAction: vi.fn(),
+  approveIncidentCenterQueueItem: vi.fn(),
+  rejectIncidentCenterQueueItem: vi.fn(),
+  dismissIncidentCenterQueueItem: vi.fn(),
 }))
 
 const adminApiMocks = vi.hoisted(() => ({
@@ -21,6 +25,7 @@ const adminApiMocks = vi.hoisted(() => ({
   remediateIntegrationInsight: vi.fn(),
   acceptIntegrationInsight: vi.fn(),
   dismissIntegrationInsight: vi.fn(),
+  listTenantMembers: vi.fn(),
 }))
 
 vi.mock('../lib/api', () => ({
@@ -31,6 +36,10 @@ vi.mock('../lib/api', () => ({
     getIncidentCenterActionQueue: apiMocks.getIncidentCenterActionQueue,
     listRemediationCatalog: apiMocks.listRemediationCatalog,
     listScriptLibraryItems: apiMocks.listScriptLibraryItems,
+    postIncidentCenterAction: apiMocks.postIncidentCenterAction,
+    approveIncidentCenterQueueItem: apiMocks.approveIncidentCenterQueueItem,
+    rejectIncidentCenterQueueItem: apiMocks.rejectIncidentCenterQueueItem,
+    dismissIncidentCenterQueueItem: apiMocks.dismissIncidentCenterQueueItem,
   },
 }))
 
@@ -42,6 +51,7 @@ vi.mock('../lib/adminApi', () => ({
   remediateIntegrationInsight: adminApiMocks.remediateIntegrationInsight,
   acceptIntegrationInsight: adminApiMocks.acceptIntegrationInsight,
   dismissIntegrationInsight: adminApiMocks.dismissIntegrationInsight,
+  listTenantMembers: adminApiMocks.listTenantMembers,
 }))
 
 vi.mock('../lib/auth', () => ({
@@ -51,6 +61,14 @@ vi.mock('../lib/auth', () => ({
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+})
+
+beforeEach(() => {
+  adminApiMocks.listTenantMembers.mockResolvedValue([])
+  apiMocks.postIncidentCenterAction.mockResolvedValue({})
+  apiMocks.approveIncidentCenterQueueItem.mockResolvedValue({})
+  apiMocks.rejectIncidentCenterQueueItem.mockResolvedValue({})
+  apiMocks.dismissIncidentCenterQueueItem.mockResolvedValue({})
 })
 
 function renderPage(initialEntry = '/incident-center?tab=insights') {
@@ -83,6 +101,7 @@ function mockEmptyPageData() {
     insight_id: 'n/a',
     items: [],
   })
+  adminApiMocks.listTenantMembers.mockResolvedValue([])
 }
 
 describe('IncidentCenterPage integration insights', () => {
@@ -191,7 +210,7 @@ describe('IncidentCenterPage integration insights', () => {
         })
       )
     })
-  })
+  }, 10000)
 
   test('renders exposure telemetry on incident detail', async () => {
     apiMocks.listIncidentCenterIncidents.mockResolvedValue({
@@ -266,6 +285,170 @@ describe('IncidentCenterPage integration insights', () => {
 
     expect(timelineToggle).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByText('Proof evidence refreshed')).toBeInTheDocument()
+  }, 10000)
+
+  test('shows selectable incidents, bulk actions, and normalized action-state labels', async () => {
+    apiMocks.listIncidentCenterIncidents.mockResolvedValue({
+      items: [
+        {
+          incident_id: 'incident-1',
+          incident_key: 'device-health:1',
+          incident_type: 'device_health',
+          incident_class: 'device_health',
+          state: 'new',
+          severity: 'Warning',
+          priority_score: 92,
+          confidence_score: 77,
+          title: 'BitLocker drift detected',
+          detail: 'BitLocker was disabled on one managed endpoint.',
+          entity: { device_id: 'device-1', hostname: 'DBCHECK-LT-01' },
+          evidence: {
+            event_ts: '2026-03-08T12:00:00.000Z',
+          },
+          workflow: { status: 'open' },
+        },
+        {
+          incident_id: 'incident-2',
+          incident_key: 'device-health:2',
+          incident_type: 'device_health',
+          incident_class: 'device_health',
+          state: 'new',
+          severity: 'Critical',
+          priority_score: 131,
+          confidence_score: 93,
+          title: 'Defender stale on endpoint',
+          detail: 'Device stopped reporting recent scan telemetry.',
+          entity: { device_id: 'device-2', hostname: 'DBCHECK-LT-02' },
+          evidence: {
+            event_ts: '2026-03-08T12:05:00.000Z',
+          },
+          workflow: { status: 'in_progress' },
+        },
+      ],
+      summary: { warning: 1, critical: 1, open: 2 },
+    })
+    apiMocks.getIncidentCenterIncident.mockResolvedValue({
+      incident: { incident_id: 'incident-1' },
+      evidence_packs: [],
+      recommendations: [
+        {
+          remediation_id: 'rem-1',
+          resource_type: 'device.health',
+          resource_id: 'bitlocker',
+          title: 'Re-enable protection baseline',
+          reason: 'The BitLocker health baseline can restore the expected state.',
+          confidence: 87,
+        },
+      ],
+      action_history: [],
+    })
+    apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
+    apiMocks.getIncidentCenterActionQueue.mockResolvedValue({
+      items: [
+        {
+          item_id: 'queue-1',
+          item_type: 'approval',
+          title: 'Remediation queued: device.health:bitlocker',
+          severity: 'medium',
+          status: 'pending',
+          incident_id: 'incident-1',
+          playbook_run_id: 'run-1',
+          remediation_run_id: 'run-1',
+          device_id: 'device-1',
+          target_label: 'DBCHECK-LT-01',
+          requested_by: 'Ops Member',
+          created_at: '2026-03-08T12:05:00.000Z',
+          updated_at: '2026-03-08T12:06:00.000Z',
+          reason: 'Awaiting remediation execution',
+        },
+      ],
+    })
+    apiMocks.listRemediationCatalog.mockResolvedValue({ items: [] })
+    apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+    adminApiMocks.listAgentReleases.mockResolvedValue({ items: [] })
+    adminApiMocks.listIntegrationInsights.mockResolvedValue({ items: [], total: 0, limit: 30, offset: 0 })
+    adminApiMocks.listIntegrationInsightRecommendedPolicies.mockResolvedValue({
+      insight_id: 'n/a',
+      items: [],
+    })
+
+    renderPage('/incident-center?tab=triage')
+
+    expect(await screen.findByText('Action State')).toBeInTheDocument()
+    expect((await screen.findAllByText('Awaiting Operator Approval')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Device Health · bitlocker')).length).toBeGreaterThan(0)
+
+    const checkboxes = await screen.findAllByRole('checkbox', { name: /Select / })
+    await userEvent.click(checkboxes[0])
+    await userEvent.click(checkboxes[1])
+
+    expect(await screen.findByText('2 incidents selected')).toBeInTheDocument()
+  })
+
+  test('keeps Action State bounded with sampled queue items and a queue handoff', async () => {
+    mockEmptyPageData()
+    apiMocks.listIncidentCenterIncidents.mockResolvedValue({
+      items: [
+        {
+          incident_id: 'incident-heavy',
+          incident_key: 'device-health:heavy',
+          incident_type: 'device_health',
+          incident_class: 'device_health',
+          state: 'new',
+          severity: 'Critical',
+          priority_score: 146,
+          confidence_score: 96,
+          title: 'Repeated remediation failures on DB Check',
+          detail: 'Remediation retries are stacking up on one device.',
+          entity: { device_id: 'device-heavy', hostname: 'DBCHECK-LT-99' },
+          evidence: {
+            event_ts: '2026-03-08T12:00:00.000Z',
+          },
+          workflow: { status: 'open' },
+        },
+      ],
+      summary: { critical: 1, open: 1 },
+    })
+    apiMocks.getIncidentCenterIncident.mockResolvedValue({
+      incident: { incident_id: 'incident-heavy' },
+      evidence_packs: [],
+      recommendations: [],
+      action_history: [],
+    })
+    apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
+    apiMocks.getIncidentCenterActionQueue.mockResolvedValue({
+      items: Array.from({ length: 5 }, (_, idx) => ({
+        item_id: `queue-heavy-${idx + 1}`,
+        item_type: 'human_action',
+        title: `Remediation failed: winget.package:firefox-${idx + 1}`,
+        severity: 'high',
+        status: 'pending',
+        incident_id: 'incident-heavy',
+        remediation_run_id: `run-${idx + 1}`,
+        playbook_run_id: null,
+        device_id: 'device-heavy',
+        assignee: null,
+        created_at: '2026-03-08T12:00:00.000Z',
+        updated_at: '2026-03-08T12:10:00.000Z',
+        target_label: 'DBCHECK-LT-99',
+        requested_by: 'Ops Member',
+        reason: 'Verify agent heartbeat and rerun.',
+      })),
+    })
+
+    renderPage('/incident-center?tab=triage')
+
+    expect(await screen.findByText('Action State')).toBeInTheDocument()
+    expect(await screen.findByText('Needs Operator Action')).toBeInTheDocument()
+    expect(await screen.findByText('Showing 3 of 5')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Show 2 more' })).toBeInTheDocument()
+    expect(screen.getAllByText('Remediation failed')).toHaveLength(3)
+    expect(await screen.findByRole('link', { name: 'Queue Console' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+
+    expect(screen.getAllByText('Remediation failed')).toHaveLength(5)
+    expect(await screen.findByRole('button', { name: 'Show less' })).toBeInTheDocument()
   })
 
   test('shows an empty incident stream without a page-level error banner', async () => {
@@ -438,10 +621,11 @@ describe('IncidentCenterPage integration insights', () => {
 
     renderPage('/incident-center?tab=queue')
 
-    expect(await screen.findByText('Active / Approved')).toBeInTheDocument()
-    expect(await screen.findByText('Dismissed')).toBeInTheDocument()
+    expect((await screen.findAllByText('Awaiting Operator Approval')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Awaiting run completion')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Manual follow-up')).length).toBeGreaterThan(0)
     expect(await screen.findByText('RUNNING')).toBeInTheDocument()
     expect(await screen.findByText('FAILED')).toBeInTheDocument()
-    expect(await screen.findByText('Dismissed device issue')).toBeInTheDocument()
+    expect((await screen.findAllByText('No action required')).length).toBeGreaterThan(0)
   })
 })

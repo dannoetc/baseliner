@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Card,
+  Checkbox,
   Collapse,
   Divider,
   Grid,
@@ -66,6 +67,7 @@ import classes from './IncidentCenterPage.module.css'
 
 const LIMIT = 200
 const LOAD_TIMEOUT_MS = 12000
+const ACTION_STATE_SAMPLE_LIMIT = 3
 
 async function withLoadTimeout<T>(label: string, promise: Promise<T>, timeoutMs = LOAD_TIMEOUT_MS): Promise<T> {
   return await Promise.race([
@@ -220,6 +222,73 @@ const actionLabel = (action: RemediationActionSpec, idx: number) => {
   return `Command action ${idx + 1}`
 }
 
+const titleCaseToken = (value?: string | null) =>
+  String(value || '')
+    .trim()
+    .split(/[\s._:-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+
+const formatResourceTypeLabel = (value?: string | null) => {
+  const normalized = titleCaseToken(value)
+  return normalized.replace(/\bId\b/g, 'ID') || 'Resource'
+}
+
+const formatWorkflowLabel = (value?: string | null) => {
+  const normalized = String(value || '').toLowerCase()
+  if (normalized === 'in_progress') return 'In Progress'
+  if (normalized === 'human_action') return 'Needs Operator Action'
+  return titleCaseToken(value) || 'Unknown'
+}
+
+const parseQueueResourceReference = (value?: string | null) => {
+  const text = String(value || '').trim()
+  const match = text.match(/:\s*([a-z0-9_.-]+):(.*)$/i)
+  if (!match) return null
+  const resourceType = String(match[1] || '').trim()
+  const resourceId = String(match[2] || '').trim()
+  if (!resourceType || !resourceId) return null
+  return { resourceType, resourceId }
+}
+
+const queueHeadline = (row: IncidentCenterActionQueueItem) => {
+  const title = String(row.title || '').trim()
+  if (row.item_type === 'approval') return 'Awaiting operator approval'
+  if (title.toLowerCase().startsWith('remediation failed')) return 'Remediation failed'
+  if (title.toLowerCase().startsWith('remediation paused')) return 'Remediation paused'
+  if (row.item_type === 'critical_incident') return 'Critical incident needs action'
+  return title.split(':')[0] || 'Operator action required'
+}
+
+const queueActionLabel = (row: IncidentCenterActionQueueItem) => {
+  const title = String(row.title || '').trim()
+  if (row.item_type === 'approval') return 'Approve queued remediation'
+  if (title.toLowerCase().startsWith('remediation failed')) return 'Review failed remediation'
+  if (title.toLowerCase().startsWith('remediation paused')) return 'Resume or redirect remediation'
+  if (row.item_type === 'critical_incident') return 'Review critical incident workflow'
+  return title.split(':')[0] || 'Review action'
+}
+
+const queueResourceSummary = (row: IncidentCenterActionQueueItem) => {
+  const parsed = parseQueueResourceReference(row.title)
+  if (!parsed) return null
+  return {
+    resourceTypeLabel: formatResourceTypeLabel(parsed.resourceType),
+    resourceId: parsed.resourceId,
+  }
+}
+
+const classifyQueueStage = (
+  row: IncidentCenterActionQueueItem,
+): 'awaitingApproval' | 'needsOperatorAction' | 'inFlight' | 'closed' => {
+  const statusLower = String(row.status || '').toLowerCase()
+  if (statusLower === 'pending' && row.item_type === 'approval') return 'awaitingApproval'
+  if (['rejected', 'dismissed', 'completed'].includes(statusLower)) return 'closed'
+  if (statusLower === 'pending' && row.item_type !== 'approval') return 'needsOperatorAction'
+  return 'inFlight'
+}
+
 export default function IncidentCenterPage() {
   const tenantId = loadSession()?.tenantId ?? ''
   const [searchParams] = useSearchParams()
@@ -236,6 +305,7 @@ export default function IncidentCenterPage() {
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
     queryState.incidentId
   )
+  const [selectedIncidentIds, setSelectedIncidentIds] = useState<string[]>([])
   const [detail, setDetail] = useState<IncidentCenterIncidentDetailResponse | null>(null)
   const [timeline, setTimeline] = useState<IncidentCenterTimelineEvent[]>([])
   const [queueItems, setQueueItems] = useState<IncidentCenterActionQueueItem[]>([])
@@ -279,6 +349,7 @@ export default function IncidentCenterPage() {
   const [integrationSignalsError, setIntegrationSignalsError] = useState('')
   const [integrationPoliciesError, setIntegrationPoliciesError] = useState('')
   const [integrationPoliciesLoading, setIntegrationPoliciesLoading] = useState(false)
+  const [expandedActionStateGroups, setExpandedActionStateGroups] = useState<Record<string, boolean>>({})
   const [loading, setLoading] = useState(true)
   const [mutating, setMutating] = useState(false)
   const [error, setError] = useState('')
@@ -478,9 +549,35 @@ export default function IncidentCenterPage() {
     }
   }, [tenantId])
 
+  useEffect(() => {
+    setSelectedIncidentIds((current) =>
+      current.filter((incidentId) => items.some((item) => item.incident_id === incidentId))
+    )
+  }, [items])
+
   const selectedIncident = useMemo(
     () => items.find((item) => item.incident_id === selectedIncidentId) || items[0] || null,
     [items, selectedIncidentId]
+  )
+
+  const selectedIncidentSelection = useMemo(
+    () => items.filter((item) => selectedIncidentIds.includes(item.incident_id)),
+    [items, selectedIncidentIds]
+  )
+
+  const selectedIncidentScope = useMemo(() => {
+    if (selectedIncidentIds.length > 0) return selectedIncidentIds
+    if (selectedIncident?.incident_id) return [selectedIncident.incident_id]
+    return []
+  }, [selectedIncident?.incident_id, selectedIncidentIds])
+
+  const selectedDeviceScope = useMemo(
+    () =>
+      items
+        .filter((item) => selectedIncidentScope.includes(item.incident_id))
+        .map((item) => item.entity.device_id)
+        .filter((value): value is string => !!value),
+    [items, selectedIncidentScope]
   )
 
   const selectedIntegrationSignal = useMemo(
@@ -558,6 +655,22 @@ export default function IncidentCenterPage() {
     }
   }, [tenantId, selectedIntegrationSignal?.id])
 
+  const toggleIncidentSelection = useCallback((incidentId: string) => {
+    setSelectedIncidentIds((current) =>
+      current.includes(incidentId)
+        ? current.filter((value) => value !== incidentId)
+        : [...current, incidentId]
+    )
+  }, [])
+
+  const clearIncidentSelection = useCallback(() => {
+    setSelectedIncidentIds([])
+  }, [])
+
+  const selectAllVisibleIncidents = useCallback(() => {
+    setSelectedIncidentIds(items.map((item) => item.incident_id))
+  }, [items])
+
   const applyIncidentAction = useCallback(
     async (
       actionType:
@@ -596,6 +709,59 @@ export default function IncidentCenterPage() {
       }
     },
     [selectedIncident, noteInput, windowValue, loadCore]
+  )
+
+  const applyBulkIncidentAction = useCallback(
+    async (
+      actionType:
+        | 'acknowledge'
+        | 'assign'
+        | 'suppress'
+        | 'resolve'
+        | 'reopen'
+        | 'add_note',
+      extra: Record<string, unknown> = {}
+    ) => {
+      const incidentIds =
+        selectedIncidentIds.length > 0
+          ? selectedIncidentIds
+          : selectedIncident?.incident_id
+            ? [selectedIncident.incident_id]
+            : []
+      if (!incidentIds.length) return
+      if (actionType === 'assign' && !String(extra.assignee_user_id || '').trim()) {
+        setError('Assignee is required.')
+        return
+      }
+      setMutating(true)
+      setError('')
+      try {
+        const results = await Promise.allSettled(
+          incidentIds.map((incidentId) =>
+            api.postIncidentCenterAction(
+              incidentId,
+              {
+                action_type: actionType,
+                note: noteInput || undefined,
+                ...extra,
+              },
+              { window: windowValue }
+            )
+          )
+        )
+        const failures = results.filter((result) => result.status === 'rejected')
+        if (failures.length) {
+          throw new Error(`Bulk action failed for ${failures.length} incident(s).`)
+        }
+        await loadCore()
+      } catch (err) {
+        console.error('Bulk incident action failed', err)
+        setError('Bulk incident action failed.')
+      } finally {
+        setMutating(false)
+      }
+    },
+    [loadCore, noteInput, selectedIncident?.incident_id, selectedIncidentIds, windowValue]
   )
 
   const applyQueueDecision = useCallback(
@@ -761,7 +927,9 @@ export default function IncidentCenterPage() {
         String(item.severity).toLowerCase() === 'critical' &&
         isActiveWorkflowStatus(item.workflow.status)
     ).length
-    const pendingQueue = queueItems.filter((item) => item.status === 'pending').length
+    const pendingQueue = queueItems.filter(
+      (item) => item.status === 'pending' && item.item_type === 'approval'
+    ).length
     const enabledCatalog = catalogItems.filter((item) => item.enabled).length
     const automatedCoverage = catalogItems.length
       ? Math.round((enabledCatalog / Math.max(catalogItems.length, 1)) * 100)
@@ -770,15 +938,51 @@ export default function IncidentCenterPage() {
   }, [items, queueItems, catalogItems])
 
   const queueByStatus = useMemo(() => {
-    const pending = queueItems.filter((item) => item.status === 'pending')
-    const approved = queueItems.filter(
-      (item) => !['pending', 'rejected', 'dismissed'].includes(String(item.status || '').toLowerCase())
-    )
-    const rejected = queueItems.filter((item) =>
-      ['rejected', 'dismissed'].includes(String(item.status || '').toLowerCase())
-    )
+    const pending = queueItems.filter((item) => classifyQueueStage(item) === 'awaitingApproval')
+    const approved = queueItems.filter((item) => classifyQueueStage(item) === 'inFlight')
+    const rejected = queueItems.filter((item) => classifyQueueStage(item) === 'closed')
     return { pending, approved, rejected }
   }, [queueItems])
+
+  const scopedQueueItems = useMemo(() => {
+    if (!selectedIncidentScope.length && !selectedDeviceScope.length) {
+      return queueItems
+    }
+    return queueItems.filter(
+      (item) =>
+        (item.incident_id && selectedIncidentScope.includes(item.incident_id)) ||
+        (item.device_id && selectedDeviceScope.includes(item.device_id))
+    )
+  }, [queueItems, selectedDeviceScope, selectedIncidentScope])
+
+  const scopedQueueByStage = useMemo(() => {
+    const awaitingApproval = scopedQueueItems.filter((item) => classifyQueueStage(item) === 'awaitingApproval')
+    const needsOperatorAction = scopedQueueItems.filter((item) => classifyQueueStage(item) === 'needsOperatorAction')
+    const inFlight = scopedQueueItems.filter((item) => classifyQueueStage(item) === 'inFlight')
+    const closed = scopedQueueItems.filter((item) => classifyQueueStage(item) === 'closed')
+    return { awaitingApproval, needsOperatorAction, inFlight, closed }
+  }, [scopedQueueItems])
+
+  const actionStateQueueHref = useMemo(
+    () =>
+      buildIncidentCenterHref({
+        window: windowValue,
+        status,
+        severity,
+        search,
+        incidentId: selectedIncidentScope.length === 1 ? selectedIncidentScope[0] : null,
+        tab: 'queue',
+        source: 'triage-action-state',
+      }),
+    [search, selectedIncidentScope, severity, status, windowValue]
+  )
+
+  const toggleActionStateGroup = useCallback((groupKey: string) => {
+    setExpandedActionStateGroups((current) => ({
+      ...current,
+      [groupKey]: !current[groupKey],
+    }))
+  }, [])
 
   const timelineByLane = useMemo(() => {
     const detection: IncidentCenterTimelineEvent[] = []
@@ -810,6 +1014,37 @@ export default function IncidentCenterPage() {
       providers,
     }
   }, [integrationSignals])
+
+  const remediationSeed = useMemo(() => {
+    if ((detail?.recommendations || []).length > 0) {
+      const lead = detail?.recommendations?.[0]
+      return lead
+        ? {
+            resource_type: lead.resource_type,
+            resource_id: lead.resource_id,
+            label: lead.title || formatResourceTypeLabel(lead.resource_type),
+          }
+        : null
+    }
+    if (selectedIncident?.entity.device_id) {
+      return {
+        resource_type: 'device.health',
+        resource_id: selectedIncident.entity.device_id,
+        label: selectedIncident.entity.hostname || selectedIncident.entity.device_id,
+      }
+    }
+    return null
+  }, [detail?.recommendations, selectedIncident])
+
+  const applyIncidentContextToCatalog = useCallback(() => {
+    if (!remediationSeed) {
+      setError('Select an incident or remediation recommendation first.')
+      return
+    }
+    setCreatingResourceType(remediationSeed.resource_type)
+    setCreatingResourceId(remediationSeed.resource_id)
+    setActiveTab('catalog')
+  }, [remediationSeed])
 
   return (
     <Stack gap="md" className={classes.pageWrap}>
@@ -850,7 +1085,7 @@ export default function IncidentCenterPage() {
                 <Text fw={700} c="red.7">{insights.criticalOpen}</Text>
               </Box>
               <Box className={classes.heroMetric}>
-                <Text size="xs" c="gray.6">Pending Queue</Text>
+                <Text size="xs" c="gray.6">Awaiting Approval</Text>
                 <Text fw={700} c="orange.7">{insights.pendingQueue}</Text>
               </Box>
               <Box className={classes.heroMetric}>
@@ -919,7 +1154,7 @@ export default function IncidentCenterPage() {
       <Tabs value={activeTab} onChange={(value) => setActiveTab(value || 'triage')}>
         <Tabs.List>
           <Tabs.Tab value="triage" leftSection={<IconShield size={14} />}>Triage Board</Tabs.Tab>
-          <Tabs.Tab value="queue" leftSection={<IconChecks size={14} />}>Action Queue</Tabs.Tab>
+          <Tabs.Tab value="queue" leftSection={<IconChecks size={14} />}>Queue Console</Tabs.Tab>
           <Tabs.Tab value="catalog" leftSection={<IconBolt size={14} />}>Remediation Catalog</Tabs.Tab>
           <Tabs.Tab value="insights" leftSection={<IconClock size={14} />}>Insights</Tabs.Tab>
         </Tabs.List>
@@ -929,10 +1164,30 @@ export default function IncidentCenterPage() {
             {/* ── Stream pane (fixed 300px) ── */}
             <div className={classes.streamPane}>
               <Card withBorder radius="lg" className={classes.panelCard}>
-                <Group justify="space-between" mb="xs">
-                  <Text fw={700}>Incident Stream</Text>
-                  <Badge variant="light">{items.length}</Badge>
-                </Group>
+                <Stack gap="xs" mb="xs">
+                  <Group justify="space-between">
+                    <Text fw={700}>Incident Stream</Text>
+                    <Badge variant="light">{items.length}</Badge>
+                  </Group>
+                  <Group justify="space-between" wrap="wrap" gap="xs">
+                    <Text size="sm" c="gray.6">
+                      Select incidents to apply assignment, suppression, or acknowledgement in bulk.
+                    </Text>
+                    <Group gap={6}>
+                      <Button size="compact-xs" variant="subtle" onClick={selectAllVisibleIncidents}>
+                        Select visible
+                      </Button>
+                      <Button
+                        size="compact-xs"
+                        variant="subtle"
+                        disabled={selectedIncidentIds.length === 0}
+                        onClick={clearIncidentSelection}
+                      >
+                        Clear
+                      </Button>
+                    </Group>
+                  </Group>
+                </Stack>
                 {incidentStreamError ? (
                   <Card withBorder radius="md" className={classes.errorCard} mb="sm">
                     <Text size="sm" c="red.7">{incidentStreamError}</Text>
@@ -946,37 +1201,53 @@ export default function IncidentCenterPage() {
                       <Text size="sm" c="dimmed">No incidents for the current filters.</Text>
                     ) : (
                       items.map((item) => (
-                        <UnstyledButton
+                        <div
                           key={item.incident_id}
                           className={
                             item.incident_id === selectedIncident?.incident_id
-                              ? `${classes.streamRow} ${classes.streamRowActive}`
-                              : classes.streamRow
+                              ? `${classes.streamRowShell} ${classes.streamRowActive}`
+                              : classes.streamRowShell
                           }
-                          type="button"
-                          aria-pressed={item.incident_id === selectedIncident?.incident_id}
-                          onClick={() => setSelectedIncidentId(item.incident_id)}
                         >
-                          <Group justify="space-between" align="flex-start" wrap="nowrap">
-                            <Stack gap={3} style={{ minWidth: 0 }}>
-                              <Group gap={6}>
-                                <Badge size="xs" variant="light" color={severityColor(item.severity)}>
-                                  {item.severity}
-                                </Badge>
-                                <Badge size="xs" variant="light" color={stateColor(item.workflow.status)}>
-                                  {item.workflow.status}
-                                </Badge>
-                              </Group>
-                              <Text fw={600} size="sm">{item.title}</Text>
-                              <Text size="xs" c="gray.6">
-                                {formatRelativeTime(item.evidence.event_ts)} · {item.confidence_score}% conf
-                              </Text>
-                            </Stack>
-                            <Badge variant="light" color={scoreColor(item.priority_score)} size="sm">
-                              {item.priority_score}
-                            </Badge>
-                          </Group>
-                        </UnstyledButton>
+                          <Checkbox
+                            checked={selectedIncidentIds.includes(item.incident_id)}
+                            onChange={() => toggleIncidentSelection(item.incident_id)}
+                            onClick={(event) => event.stopPropagation()}
+                            aria-label={`Select ${item.title}`}
+                            className={classes.streamRowCheckbox}
+                          />
+                          <UnstyledButton
+                            className={classes.streamRowButton}
+                            type="button"
+                            aria-pressed={item.incident_id === selectedIncident?.incident_id}
+                            onClick={() => setSelectedIncidentId(item.incident_id)}
+                          >
+                            <Group justify="space-between" align="flex-start" wrap="nowrap">
+                              <Stack gap={3} style={{ minWidth: 0 }}>
+                                <Group gap={6}>
+                                  <Badge size="xs" variant="light" color={severityColor(item.severity)}>
+                                    {item.severity}
+                                  </Badge>
+                                  <Badge size="xs" variant="light" color={stateColor(item.workflow.status)}>
+                                    {formatWorkflowLabel(item.workflow.status)}
+                                  </Badge>
+                                  {item.workflow.assignee ? (
+                                    <Badge size="xs" variant="dot" color="gray">
+                                      {item.workflow.assignee}
+                                    </Badge>
+                                  ) : null}
+                                </Group>
+                                <Text fw={600} size="sm">{item.title}</Text>
+                                <Text size="xs" c="gray.6">
+                                  {item.entity.hostname || item.entity.device_id || 'Unmapped asset'} · {formatRelativeTime(item.evidence.event_ts)}
+                                </Text>
+                              </Stack>
+                              <Badge variant="light" color={scoreColor(item.priority_score)} size="sm">
+                                {item.priority_score}
+                              </Badge>
+                            </Group>
+                          </UnstyledButton>
+                        </div>
                       ))
                     )}
                   </Stack>
@@ -986,6 +1257,88 @@ export default function IncidentCenterPage() {
 
             {/* ── Detail workspace (flex: 1) ── */}
             <div className={classes.detailWorkspace}>
+              {selectedIncidentIds.length > 0 ? (
+                <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.selectionBar}`} mb="md">
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+                      <Stack gap={2}>
+                        <Text fw={700}>
+                          {selectedIncidentIds.length} incident{selectedIncidentIds.length === 1 ? '' : 's'} selected
+                        </Text>
+                        <Text size="sm" c="gray.6">
+                          Apply acknowledgement, assignment, suppression, or resolution without drilling into each card.
+                        </Text>
+                      </Stack>
+                    </Group>
+                    <Group gap="sm" wrap="wrap" align="flex-end">
+                      <Select
+                        placeholder="Assign selected incidents"
+                        size="sm"
+                        value={assigneeInput}
+                        data={memberOptions}
+                        searchable
+                        clearable
+                        onChange={(value) => setAssigneeInput(value || '')}
+                        style={{ minWidth: 220 }}
+                      />
+                      <Select
+                        size="sm"
+                        value={suppressHours}
+                        onChange={(value) => setSuppressHours(value || '4')}
+                        style={{ width: 120 }}
+                        data={[
+                          { value: '1', label: '1 hour' },
+                          { value: '4', label: '4 hours' },
+                          { value: '12', label: '12 hours' },
+                          { value: '24', label: '24 hours' },
+                        ]}
+                      />
+                      <Group gap="xs" wrap="wrap">
+                        <Button
+                          size="compact-sm"
+                          variant="default"
+                          loading={mutating}
+                          onClick={() => applyBulkIncidentAction('acknowledge')}
+                        >
+                          Acknowledge
+                        </Button>
+                        <Button
+                          size="compact-sm"
+                          variant="light"
+                          loading={mutating}
+                          onClick={() =>
+                            applyBulkIncidentAction('assign', { assignee_user_id: assigneeInput })
+                          }
+                        >
+                          Assign
+                        </Button>
+                        <Button
+                          size="compact-sm"
+                          variant="light"
+                          loading={mutating}
+                          onClick={() =>
+                            applyBulkIncidentAction('suppress', {
+                              suppress_until: new Date(
+                                Date.now() + Number(suppressHours) * 60 * 60 * 1000
+                              ).toISOString(),
+                            })
+                          }
+                        >
+                          Suppress
+                        </Button>
+                        <Button
+                          size="compact-sm"
+                          color="olive"
+                          loading={mutating}
+                          onClick={() => applyBulkIncidentAction('resolve')}
+                        >
+                          Resolve
+                        </Button>
+                      </Group>
+                    </Group>
+                  </Stack>
+                </Card>
+              ) : null}
               <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.recordShell}`}>
                 {selectedIncident ? (
                   <Stack gap="md">
@@ -997,7 +1350,7 @@ export default function IncidentCenterPage() {
                               {selectedIncident.severity}
                             </Badge>
                             <Badge size="sm" variant="light" color={stateColor(selectedIncident.workflow.status)}>
-                              {selectedIncident.workflow.status}
+                              {formatWorkflowLabel(selectedIncident.workflow.status)}
                             </Badge>
                           </Group>
                           <Title order={2} lh={1.08} className={classes.recordTitle}>
@@ -1146,14 +1499,14 @@ export default function IncidentCenterPage() {
                               <Group justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
                                 <Stack gap={4} style={{ minWidth: 0 }} className={classes.actionLeadContent}>
                                   <Group gap={6} wrap="wrap">
-                                    <Text fw={700} size="sm">{row.title}</Text>
+                                  <Text fw={700} size="sm">{row.title}</Text>
                                     <Badge size="xs" variant="light" color={confidenceTone(row.confidence)}>
                                       {row.confidence}%
                                     </Badge>
                                   </Group>
                                   <Text size="sm" c="gray.7">{row.reason}</Text>
-                                  <Text size="xs" c="gray.6" ff="monospace" className={classes.actionLeadMeta}>
-                                    {row.resource_type}:{row.resource_id}
+                                  <Text size="xs" c="gray.6" className={classes.actionLeadMeta}>
+                                    {formatResourceTypeLabel(row.resource_type)} · {row.resource_id}
                                   </Text>
                                 </Stack>
                                 <Button
@@ -1431,6 +1784,245 @@ export default function IncidentCenterPage() {
                 )}
               </Card>
             </div>
+
+            <div className={classes.actionPane}>
+              <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.actionRailCard}`}>
+                <Stack gap="sm">
+                  <Group justify="space-between" align="center" wrap="wrap">
+                    <Group gap="xs" align="center">
+                      <Text fw={700}>Action State</Text>
+                      <Badge variant="light">{scopedQueueItems.length}</Badge>
+                    </Group>
+                    <Button
+                      component={Link}
+                      to={actionStateQueueHref}
+                      size="compact-xs"
+                      variant="subtle"
+                      rightSection={<IconArrowUpRight size={12} />}
+                    >
+                      Queue Console
+                    </Button>
+                  </Group>
+
+                  <div className={classes.actionStateScroll}>
+                    <Stack gap="sm">
+                      {[
+                        {
+                          key: 'awaiting-approval',
+                          title: 'Awaiting Operator Approval',
+                          items: scopedQueueByStage.awaitingApproval,
+                          empty: 'None',
+                        },
+                        {
+                          key: 'needs-action',
+                          title: 'Needs Operator Action',
+                          items: scopedQueueByStage.needsOperatorAction,
+                          empty: 'Clear',
+                        },
+                        {
+                          key: 'in-flight',
+                          title: 'Queued / Running',
+                          items: scopedQueueByStage.inFlight,
+                          empty: 'Clear',
+                        },
+                        {
+                          key: 'closed',
+                          title: 'Recently Closed',
+                          items: scopedQueueByStage.closed,
+                          empty: 'Clear',
+                        },
+                      ].map((group) => {
+                        const isExpanded = !!expandedActionStateGroups[group.key]
+                        const visibleItems =
+                          isExpanded || group.items.length <= ACTION_STATE_SAMPLE_LIMIT
+                            ? group.items
+                            : group.items.slice(0, ACTION_STATE_SAMPLE_LIMIT)
+                        const overflowCount = Math.max(group.items.length - visibleItems.length, 0)
+
+                        return (
+                          <Stack key={group.key} gap="xs" className={classes.actionStateGroup}>
+                            <Group justify="space-between" align="center" wrap="nowrap">
+                              <Group gap="xs" align="center" wrap="nowrap">
+                                <Text fw={700} size="sm" c="gray.8">{group.title}</Text>
+                                <Badge size="xs" variant="light">{group.items.length}</Badge>
+                              </Group>
+                              {group.items.length > ACTION_STATE_SAMPLE_LIMIT ? (
+                                <Button
+                                  size="compact-xs"
+                                  variant="subtle"
+                                  onClick={() => toggleActionStateGroup(group.key)}
+                                >
+                                  {isExpanded ? 'Show less' : `Show ${overflowCount} more`}
+                                </Button>
+                              ) : null}
+                            </Group>
+                            {group.items.length === 0 ? (
+                              <Text size="xs" c="dimmed">{group.empty}</Text>
+                            ) : (
+                              <>
+                                <Stack gap="xs">
+                                  {visibleItems.map((row) => {
+                                    const resource = queueResourceSummary(row)
+                                    const statusLower = String(row.status || '').toLowerCase()
+                                    const queueBadgeColor =
+                                      group.key === 'awaiting-approval'
+                                        ? 'orange'
+                                        : group.key === 'needs-action'
+                                          ? 'red'
+                                          : group.key === 'in-flight'
+                                            ? 'blue'
+                                            : 'gray'
+                                    const compactCard =
+                                      group.key !== 'awaiting-approval'
+
+                                    return (
+                                      <Card
+                                        key={`${group.key}-${row.item_id}`}
+                                        withBorder
+                                        radius="md"
+                                        p={compactCard ? 'xs' : 'sm'}
+                                        className={
+                                          group.key === 'awaiting-approval'
+                                            ? `${classes.queueCard} ${classes.queuePendingCard}`
+                                            : group.key === 'in-flight'
+                                              ? `${classes.queueCardInProgress} ${classes.actionStateCardCompact}`
+                                              : group.key === 'closed'
+                                                ? `${classes.queueCardDone} ${classes.archiveItem} ${classes.actionStateCardCompact}`
+                                                : `${classes.queueCard} ${classes.actionStateCardCompact}`
+                                        }
+                                      >
+                                        <Stack gap={compactCard ? 4 : 6}>
+                                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                                            <Stack gap={compactCard ? 1 : 2} style={{ minWidth: 0 }}>
+                                              <Text fw={700} size="sm" className={classes.actionStateHeadline}>
+                                                {queueHeadline(row)}
+                                              </Text>
+                                              <Text
+                                                size={compactCard ? 'xs' : 'sm'}
+                                                c={compactCard ? 'gray.8' : 'gray.7'}
+                                                className={classes.actionStateMeta}
+                                              >
+                                                {compactCard
+                                                  ? [
+                                                      row.target_label || row.device_id || 'No mapped target',
+                                                      row.reason || null,
+                                                    ]
+                                                      .filter(Boolean)
+                                                      .join(' · ')
+                                                  : queueActionLabel(row)}
+                                              </Text>
+                                            </Stack>
+                                            <Badge size="xs" variant="light" color={queueBadgeColor}>
+                                              {formatWorkflowLabel(statusLower)}
+                                            </Badge>
+                                          </Group>
+                                          {!compactCard ? (
+                                            <>
+                                              <Stack gap={2}>
+                                                {resource ? (
+                                                  <Text size="xs" c="gray.6">
+                                                    {resource.resourceTypeLabel} · {resource.resourceId}
+                                                  </Text>
+                                                ) : null}
+                                                <Text size="xs" c="gray.6">
+                                                  {row.target_label || row.device_id || 'No mapped target'}
+                                                  {row.requested_by ? ` · requested by ${row.requested_by}` : ''}
+                                                </Text>
+                                                <Text size="xs" c="gray.6">
+                                                  {row.reason || 'No additional context recorded.'}
+                                                </Text>
+                                              </Stack>
+                                              <Group gap={6} wrap="wrap">
+                                                {row.incident_id ? (
+                                                  <Button
+                                                    component={Link}
+                                                    to={buildIncidentCenterHref({
+                                                      status: 'all',
+                                                      tab: 'triage',
+                                                      incidentId: row.incident_id,
+                                                      source: 'incident-queue',
+                                                    })}
+                                                    size="compact-xs"
+                                                    variant="subtle"
+                                                  >
+                                                    Open incident
+                                                  </Button>
+                                                ) : null}
+                                                {row.device_id ? (
+                                                  <Button
+                                                    component={Link}
+                                                    to={`/devices/${row.device_id}`}
+                                                    size="compact-xs"
+                                                    variant="subtle"
+                                                  >
+                                                    Open device
+                                                  </Button>
+                                                ) : null}
+                                                {row.playbook_run_id || row.remediation_run_id ? (
+                                                  <Button
+                                                    component={Link}
+                                                    to={`/logs?tab=runs&runId=${encodeURIComponent(row.playbook_run_id || row.remediation_run_id || '')}`}
+                                                    size="compact-xs"
+                                                    variant="subtle"
+                                                  >
+                                                    Open run
+                                                  </Button>
+                                                ) : null}
+                                              </Group>
+                                              <Group gap={6} wrap="wrap">
+                                                <Button
+                                                  size="compact-xs"
+                                                  color="green"
+                                                  loading={mutating}
+                                                  onClick={() => applyQueueDecision(row, 'approve')}
+                                                >
+                                                  Approve
+                                                </Button>
+                                                <Button
+                                                  size="compact-xs"
+                                                  variant="light"
+                                                  color="orange"
+                                                  loading={mutating}
+                                                  onClick={() => applyQueueDecision(row, 'reject')}
+                                                >
+                                                  Reject
+                                                </Button>
+                                              </Group>
+                                            </>
+                                          ) : null}
+                                        </Stack>
+                                      </Card>
+                                    )
+                                  })}
+                                </Stack>
+                                {(overflowCount > 0 || group.key !== 'awaiting-approval') && !isExpanded ? (
+                                  <Group justify="space-between" align="center" className={classes.actionStateFooter}>
+                                    <Text size="xs" c="gray.6">
+                                      {overflowCount > 0
+                                        ? `Showing ${visibleItems.length} of ${group.items.length}`
+                                        : 'Full detail lives in Queue Console'}
+                                    </Text>
+                                    <Button
+                                      component={Link}
+                                      to={actionStateQueueHref}
+                                      size="compact-xs"
+                                      variant="subtle"
+                                      rightSection={<IconArrowUpRight size={12} />}
+                                    >
+                                      View queue
+                                    </Button>
+                                  </Group>
+                                ) : null}
+                              </>
+                            )}
+                          </Stack>
+                        )
+                      })}
+                    </Stack>
+                  </div>
+                </Stack>
+              </Card>
+            </div>
           </div>
         </Tabs.Panel>
 
@@ -1439,11 +2031,11 @@ export default function IncidentCenterPage() {
             <Grid.Col span={{ base: 12, lg: 6 }}>
               <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.queueColumnLead}`}>
               <Group justify="space-between" mb="xs">
-                <Text fw={700}>Pending Decisions</Text>
+                <Text fw={700}>Awaiting Operator Approval</Text>
                 <Badge variant="light" color="orange">{queueByStatus.pending.length}</Badge>
               </Group>
               <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
-                New work stays wide here so operators can read the reason, inspect context, and act without drilling in.
+                Approval cards now show the action, target, and requestor so the operator knows what will run before approving it.
               </Text>
               <Stack gap="xs">
                 {queueByStatus.pending.length === 0 ? (
@@ -1454,11 +2046,21 @@ export default function IncidentCenterPage() {
                       <Stack gap={6}>
                         <Group justify="space-between" wrap="nowrap" align="flex-start">
                           <Stack gap={2} style={{ minWidth: 0 }}>
-                            <Text fw={600}>{row.title}</Text>
-                            <Text size="xs" c="gray.6">{row.reason || 'No additional context'}</Text>
+                            <Text fw={600}>{queueHeadline(row)}</Text>
+                            <Text size="sm" c="gray.7">{queueActionLabel(row)}</Text>
+                            {queueResourceSummary(row) ? (
+                              <Text size="xs" c="gray.7">
+                                {queueResourceSummary(row)?.resourceTypeLabel} · {queueResourceSummary(row)?.resourceId}
+                              </Text>
+                            ) : null}
+                            <Text size="xs" c="gray.7">{row.reason || 'No additional context'}</Text>
+                            <Text size="xs" c="gray.7">
+                              {row.target_label || row.device_id || 'No mapped target'}
+                              {row.requested_by ? ` · requested by ${row.requested_by}` : ''}
+                            </Text>
                           </Stack>
                           <Badge size="xs" variant="light" color={row.item_type === 'critical_incident' ? 'red' : row.item_type === 'human_action' ? 'orange' : 'blue'}>
-                            {row.item_type}
+                            {formatWorkflowLabel(row.item_type)}
                           </Badge>
                         </Group>
                         <Group gap={6} wrap="wrap">
@@ -1515,7 +2117,7 @@ export default function IncidentCenterPage() {
             <Grid.Col span={{ base: 12, md: 6, lg: 3 }}>
               <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.queueColumnSupport}`}>
               <Group justify="space-between" mb="xs">
-                <Text fw={700}>Active / Approved</Text>
+                <Text fw={700}>Queued / Running</Text>
                 <Badge variant="light" color="green">{queueByStatus.approved.length}</Badge>
               </Group>
               <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
@@ -1534,9 +2136,10 @@ export default function IncidentCenterPage() {
                         <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCardInProgress}>
                           <Group justify="space-between" align="flex-start" wrap="nowrap">
                             <Stack gap={2} style={{ minWidth: 0 }}>
-                              <Text fw={600}>{row.title}</Text>
-                              <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
-                              <Text size="xs" c="gray.6">Updated {formatDateTime(row.updated_at)}</Text>
+                              <Text fw={600}>{queueHeadline(row)}</Text>
+                              <Text size="sm" c="gray.7">{queueActionLabel(row)}</Text>
+                              <Text size="xs" c="gray.7">{row.reason || 'No details'}</Text>
+                              <Text size="xs" c="gray.7">Updated {formatDateTime(row.updated_at)}</Text>
                             </Stack>
                             {isFailed ? (
                               <Badge size="xs" color="red">FAILED</Badge>
@@ -1556,7 +2159,7 @@ export default function IncidentCenterPage() {
             <Grid.Col span={{ base: 12, md: 6, lg: 3 }}>
               <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.queueColumnArchive}`}>
               <Group justify="space-between" mb="xs">
-                <Text fw={700}>Dismissed</Text>
+                <Text fw={700}>Closed Queue Items</Text>
                 <Badge variant="light" color="gray">{queueByStatus.rejected.length}</Badge>
               </Group>
               <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
@@ -1579,10 +2182,10 @@ export default function IncidentCenterPage() {
                             <Stack gap={2} style={{ minWidth: 0 }}>
                               <Group gap={6}>
                                 <DismissIcon size={13} color="var(--mantine-color-gray-5)" />
-                                <Text fw={600}>{row.title}</Text>
+                                <Text fw={600}>{queueHeadline(row)}</Text>
                               </Group>
-                              <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
-                              <Text size="xs" c="gray.6">{formatDateTime(row.updated_at)}</Text>
+                              <Text size="xs" c="gray.7">{row.reason || 'No details'}</Text>
+                              <Text size="xs" c="gray.7">{formatDateTime(row.updated_at)}</Text>
                             </Stack>
                           </Group>
                         </Card>
@@ -1600,22 +2203,43 @@ export default function IncidentCenterPage() {
           <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
             <Card withBorder radius="lg" className={classes.panelCard}>
               <Text fw={700} mb="xs">New Remediation</Text>
+              <Text size="sm" c="gray.6" mb="sm">
+                Start from the selected incident context first. Raw resource IDs are still available for advanced catalog work.
+              </Text>
               <Stack gap="xs">
+                {remediationSeed ? (
+                  <Card withBorder radius="md" p="sm" className={classes.signalLeadCard}>
+                    <Text fw={600} size="sm">Selected incident context</Text>
+                    <Text size="sm" c="gray.7">
+                      {formatResourceTypeLabel(remediationSeed.resource_type)} · {remediationSeed.resource_id}
+                    </Text>
+                    <Text size="xs" c="gray.6">{remediationSeed.label}</Text>
+                    <Group mt="xs">
+                      <Button size="compact-sm" variant="light" onClick={applyIncidentContextToCatalog}>
+                        Use incident context
+                      </Button>
+                    </Group>
+                  </Card>
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    Select an incident or recommendation to prefill remediation context.
+                  </Text>
+                )}
                 <Select
                   label="Resource Type"
                   value={creatingResourceType}
                   onChange={(value) => setCreatingResourceType(value || 'device.health')}
                   data={[
-                    { value: 'device.health', label: 'device.health' },
-                    { value: 'script.powershell', label: 'script.powershell' },
-                    { value: 'software.library_item', label: 'software.library_item' },
+                    { value: 'device.health', label: formatResourceTypeLabel('device.health') },
+                    { value: 'script.powershell', label: formatResourceTypeLabel('script.powershell') },
+                    { value: 'software.library_item', label: formatResourceTypeLabel('software.library_item') },
                   ]}
                 />
                 <TextInput
                   label="Resource ID"
                   value={creatingResourceId}
                   onChange={(event) => setCreatingResourceId(event.currentTarget.value)}
-                  placeholder="resource identifier"
+                  placeholder="Select an incident context or enter an advanced resource identifier"
                 />
                 <Button loading={mutating} onClick={openCreateBuilder} leftSection={<IconBolt size={14} />}>
                   Open builder
@@ -1650,7 +2274,9 @@ export default function IncidentCenterPage() {
                       <Table.Tr key={row.remediation_id}>
                         <Table.Td>
                           <Text size="sm" fw={600}>{row.title}</Text>
-                          <Text size="xs" c="gray.6">{row.executor_type} • {row.resource_type}:{row.resource_id}</Text>
+                          <Text size="xs" c="gray.6">
+                            {formatWorkflowLabel(row.executor_type)} • {formatResourceTypeLabel(row.resource_type)} · {row.resource_id}
+                          </Text>
                           <Group gap={6} mt={6} wrap="wrap">
                             {(row.actions || []).slice(0, 3).map((action, idx) => (
                               <Badge key={`${row.remediation_id}-action-${idx}`} size="xs" variant="light" color={action.action_type === 'script' ? 'blue' : action.action_type === 'api' ? 'violet' : 'teal'}>

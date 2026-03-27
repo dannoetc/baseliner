@@ -359,7 +359,9 @@ export type IncidentCenterActionQueueItem = {
   remediation_run_id?: string | null
   playbook_run_id?: string | null
   device_id?: string | null
+  target_label?: string | null
   assignee?: string | null
+  requested_by?: string | null
   created_at: string
   updated_at: string
   reason?: string | null

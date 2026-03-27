@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_synthesis",
+  "packet": "ops/coordination/review-packets/2026-03-27-incident-center-first-class-review.json",
+  "sources": {
+    "proposal": "ops/coordination/review-results/2026-03-27-incident-center-first-class-claude-round1.json",
+    "challenge": "ops/coordination/review-results/2026-03-27-incident-center-first-class-gemini-round1.json",
+    "revision": ""
+  },
+  "signoff_state": "ready_for_implementation",
+  "summary": "The triage tab should stop behaving like a second queue console. The accepted direction is to make Action State a bounded, count-first support rail with a small inline sample and a clear handoff into Queue Console, while compressing card typography and reasserting the selected incident detail as the primary work surface.",
+  "final_direction": {
+    "intent": "Make Incident Center triage read as selected incident -> evidence -> next action -> queue pressure, instead of selected incident plus a second full queue surface.",
+    "must_keep": [
+      "existing product color system",
+      "existing Incident Center tabs and route structure",
+      "current checkbox-based incident selection and bulk actions",
+      "Queue Console as the full queue-management surface"
+    ],
+    "must_change": [
+      "Action State must become bounded under high queue volume",
+      "triage must stop rendering every queued remediation failure inline",
+      "queue cards need a tighter information hierarchy with one dominant line of text",
+      "the center incident workspace must remain the visual anchor of the first screenful",
+      "visual verification must cover the heavy-queue failure mode and current tab labels"
+    ],
+    "deferred": [
+      "backend queue-model changes",
+      "new Incident Center routes or tabs",
+      "broader visual redesign beyond hierarchy and density cleanup"
+    ]
+  },
+  "accepted_findings": [
+    {
+      "id": "A-01",
+      "source": "proposal",
+      "summary": "Action State is currently vertically unbounded and can break the triage layout under high queue volume."
+    },
+    {
+      "id": "A-02",
+      "source": "challenge",
+      "summary": "The right rail must become count-first and overflow-managed; compression alone is not enough."
+    },
+    {
+      "id": "A-03",
+      "source": "proposal",
+      "summary": "Triage and Queue Console currently duplicate queue comprehension and need a clearer split of responsibility."
+    },
+    {
+      "id": "A-04",
+      "source": "challenge",
+      "summary": "Card readability is a direct operator problem because badges, helper text, and metadata compete at the same weight."
+    },
+    {
+      "id": "A-05",
+      "source": "proposal",
+      "summary": "The existing Incident Center Playwright spec is stale and does not exercise the reported heavy-queue state."
+    }
+  ],
+  "implementation_plan": [
+    {
+      "id": "IP-01",
+      "screen": "IncidentCenterTriage",
+      "priority": "now",
+      "change": "Rework Action State into a bounded support rail with count-first bucket summaries, a small sampled inline list per bucket, and overflow hidden behind a disclosure and/or Queue Console handoff.",
+      "acceptance": [
+        "High-volume scoped queue states do not make triage vertically unbounded.",
+        "Queue pressure remains visible without rendering every queue item inline."
+      ],
+      "playwright_checks": [
+        "Add a heavy-queue fixture and confirm triage remains bounded at 1440x900."
+      ]
+    },
+    {
+      "id": "IP-02",
+      "screen": "IncidentCenterTriage",
+      "priority": "now",
+      "change": "Keep the selected incident workspace visually primary by reducing the right rail’s visual weight and ensuring incident title, evidence, and next action dominate the first screenful.",
+      "acceptance": [
+        "The first screenful reads incident evidence before queue backlog.",
+        "The right rail reads as support context rather than the main focal area."
+      ],
+      "playwright_checks": [
+        "Updated triage screenshot clearly centers the selected incident workspace."
+      ]
+    },
+    {
+      "id": "IP-03",
+      "screen": "ActionStateCard",
+      "priority": "now",
+      "change": "Compress inline queue cards to one strong headline, one supporting metadata line, and one status treatment; move secondary helper copy behind disclosure or omit it from the default view.",
+      "acceptance": [
+        "Inline queue cards become scannable without sacrificing action label, target, or status.",
+        "Card heights are materially reduced in both triage and Queue Console."
+      ],
+      "playwright_checks": [
+        "Triage and Queue Console screenshots show simpler, more legible queue cards."
+      ]
+    },
+    {
+      "id": "IP-04",
+      "screen": "IncidentCenterQueue",
+      "priority": "next",
+      "change": "Clarify the triage-to-queue handoff by making Queue Console the destination for full queue inspection, while triage shows summary-level context and links or query-state jumps into the relevant queue bucket.",
+      "acceptance": [
+        "Triage no longer mirrors Queue Console card-for-card.",
+        "Operators can move from triage summary to relevant queue detail in one click."
+      ],
+      "playwright_checks": [
+        "Queue Console remains the detailed queue surface in visual verification."
+      ]
+    },
+    {
+      "id": "IP-05",
+      "screen": "IncidentCenterVerification",
+      "priority": "now",
+      "change": "Update `ui/e2e/incident-center.visual.spec.ts` to match current tab labels and add a high-volume Action State scenario so the reported failure mode becomes regression-covered.",
+      "acceptance": [
+        "The visual spec targets current UI labels.",
+        "The heavy-queue state is part of automated verification."
+      ],
+      "playwright_checks": [
+        "cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts"
+      ]
+    }
+  ],
+  "verification": {
+    "pre_pass": [
+      "npm --prefix /opt/baseliner/ui run build",
+      "cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts (currently fails because the spec still expects tab label 'Action Queue')"
+    ],
+    "post_pass_required": [
+      "cd /opt/baseliner/ui && npx vitest run src/pages/IncidentCenterPage.test.tsx --reporter=basic",
+      "cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts",
+      "Updated visual capture for high-volume Action State behavior",
+      "Build verification with npm --prefix /opt/baseliner/ui run build"
+    ]
+  },
+  "open_questions": [
+    "Should Action State sample items be scoped to the selected incident only or to the current bulk-selection set?",
+    "Is the preferred overflow treatment disclosure-only, fixed-height internal scroll, or disclosure plus scroll within each bucket?"
+  ]
+}

@@ -152,7 +152,9 @@ class IncidentCenterActionQueueItem(ORMModel):
     remediation_run_id: str | None = None
     playbook_run_id: str | None = None
     device_id: str | None = None
+    target_label: str | None = None
     assignee: str | None = None
+    requested_by: str | None = None
     created_at: datetime
     updated_at: datetime
     reason: str | None = None

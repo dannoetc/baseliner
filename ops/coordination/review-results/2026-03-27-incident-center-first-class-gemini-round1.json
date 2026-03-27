@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "gemini",
+  "round": 1,
+  "role": "challenge",
+  "packet": "ops/coordination/review-packets/2026-03-27-incident-center-first-class-review.json",
+  "summary": "The triage page is currently asking the operator to process too much at once. Gemini’s critique sharpened the main failure mode: Action State no longer acts as a support rail at all, because high-volume remediation failures turn it into the dominant page element and bury incident understanding.",
+  "intent": {
+    "primary_user": "incident response operator",
+    "primary_job": "Read what happened, decide what matters now, and move to full queue management only when detail work is required.",
+    "experience_goal": "Focused, low-friction, and explicit about urgency without flooding the page.",
+    "must_preserve": [
+      "existing color system",
+      "existing Incident Center route structure",
+      "current Queue Console tab"
+    ],
+    "avoid": [
+      "theme redesign",
+      "backend changes",
+      "full triage-page rewrite"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "IncidentCenterTriage",
+      "category": "scale",
+      "severity": "S3",
+      "problem": "Action State allows queue depth to dictate page height, so the triage layout breaks as soon as remediation failures pile up.",
+      "evidence": {
+        "user_report": [
+          "Action State shows 43 items total and 33 Needs Operator Action cards."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "Operators lose the ability to quickly survey the triage state because the support rail consumes the interaction budget.",
+      "design_principle": "Overflow should be managed explicitly, not left to the page scroll."
+    },
+    {
+      "id": "F-02",
+      "screen": "IncidentCenterTriage",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "The volume of right-rail cards steals attention from central incident evidence, weakening the causal link between the incident and the actions shown beside it.",
+      "evidence": {
+        "user_report": [
+          "The selected incident evidence no longer leads the eye once queue volume spikes."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx",
+          "ui/src/pages/IncidentCenterPage.module.css"
+        ]
+      },
+      "impact": "Decision quality drops because the operator sees more remediation noise than evidence context.",
+      "design_principle": "Primary evidence must retain dominance even under degraded states."
+    },
+    {
+      "id": "F-03",
+      "screen": "ActionStateCard",
+      "category": "readability",
+      "severity": "S3",
+      "problem": "Queue cards are visually cluttered and do not establish a strong order between status, action label, failure reason, and metadata.",
+      "evidence": {
+        "user_report": [
+          "Cards are hard to read because badges, helper text, metadata, and tiny labels all compete."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "The operator cannot scan for urgency or meaning; every card requires deliberate reading.",
+      "design_principle": "Dense operator UI still needs one dominant visual path per card."
+    },
+    {
+      "id": "F-04",
+      "screen": "IncidentCenterTriage",
+      "category": "consistency",
+      "severity": "S3",
+      "problem": "Action State and Queue Console duplicate the same workflow details, but in different densities and without a clear boundary of responsibility.",
+      "evidence": {
+        "user_report": [
+          "There is already a separate Queue Console tab."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-queue.png"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "The operator has to mentally decide which queue surface is canonical instead of trusting the product structure.",
+      "design_principle": "One workflow should have one primary surface."
+    },
+    {
+      "id": "F-05",
+      "screen": "ActionStateSummary",
+      "category": "actionability",
+      "severity": "S3",
+      "problem": "The high Needs Operator Action count creates urgency but offers no concise overview of what is most urgent or what the operator should do next.",
+      "evidence": {
+        "user_report": [
+          "33 Needs Operator Action items are visible, but there is no fast way to resolve what matters first."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/incident-center-user-review-2026-03-27.jpg"
+        ],
+        "code": [
+          "ui/src/pages/IncidentCenterPage.tsx"
+        ]
+      },
+      "impact": "The operator gets volume without prioritization, which increases stress without improving triage speed.",
+      "design_principle": "Urgency indicators should reduce decision effort, not amplify it."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "IncidentCenterTriage",
+      "priority": "now",
+      "change": "Collapse Action State buckets by default and show count-first summaries, expanding only when the operator asks for detail.",
+      "why": "Counts preserve awareness while preventing queue depth from hijacking the triage layout.",
+      "constraints": [
+        "Keep current state buckets.",
+        "Do not remove Queue Console."
+      ],
+      "acceptance": [
+        "Action State no longer renders an unbounded stack of full cards by default.",
+        "Status counts remain visible at a glance."
+      ],
+      "playwright_checks": [
+        "High-volume triage screenshot shows compact queue summaries instead of a full-height card wall."
+      ]
+    },
+    {
+      "id": "P-02",
+      "screen": "IncidentCenterTriage",
+      "priority": "now",
+      "change": "Reserve inline detail for only the top few urgent queue items and hand off the rest to Queue Console with a contextual jump link.",
+      "why": "Triage needs signal, not exhaustive queue rendering.",
+      "constraints": [
+        "Do not add a new route.",
+        "Reuse existing queue filters/query state when linking if possible."
+      ],
+      "acceptance": [
+        "The rail shows urgency without duplicating Queue Console item-for-item.",
+        "Operators can jump directly into the full queue surface from the triage context."
+      ],
+      "playwright_checks": [
+        "Queue handoff affordance is visible in the triage rail when overflow exists."
+      ]
+    },
+    {
+      "id": "P-03",
+      "screen": "ActionStateCard",
+      "priority": "now",
+      "change": "Reduce each inline card to a clear headline, a single supporting metadata line, and one status indicator; hide secondary helper copy behind disclosure.",
+      "why": "This restores scanability without requiring a new visual language.",
+      "constraints": [
+        "Keep the current palette and general component system."
+      ],
+      "acceptance": [
+        "Operators can identify action type and status at a glance.",
+        "Card height and text competition are materially reduced."
+      ],
+      "playwright_checks": [
+        "Compact triage cards remain legible in visual regression output."
+      ]
+    },
+    {
+      "id": "P-04",
+      "screen": "IncidentCenterTriage",
+      "priority": "next",
+      "change": "Give the incident detail workspace stronger first-screen emphasis by keeping queue summaries lighter and lower in visual energy than the selected incident evidence.",
+      "why": "The central evidence column must remain the cognitive anchor for triage.",
+      "constraints": [
+        "Do not redesign the whole page."
+      ],
+      "acceptance": [
+        "The first screenful reads incident evidence before queue backlog.",
+        "The right rail no longer visually outweighs the center column."
+      ],
+      "playwright_checks": [
+        "Triage screenshot shows the selected incident workspace as the dominant pane."
+      ]
+    },
+    {
+      "id": "P-05",
+      "screen": "IncidentCenterVerification",
+      "priority": "now",
+      "change": "Repair the Incident Center Playwright spec so it matches current tab labels and add a heavy-queue fixture that proves the overflow strategy.",
+      "why": "This cleanup needs an automated check for the exact failure mode the user reported.",
+      "constraints": [
+        "Keep the spec focused on operator-visible layout states."
+      ],
+      "acceptance": [
+        "The visual spec reflects current tab names.",
+        "Heavy queue volume is part of the checked-in visual evidence."
+      ],
+      "playwright_checks": [
+        "cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts"
+      ]
+    }
+  ],
+  "challenges_to_prior": [
+    {
+      "prior_id": "P-01",
+      "stance": "tighten",
+      "reason": "Compression alone is not enough; the rail needs count-first collapse so queue volume cannot determine page height."
+    },
+    {
+      "prior_id": "P-02",
+      "stance": "tighten",
+      "reason": "The synthesis should explicitly keep the incident evidence panel dominant in the first screenful, not just secondary in principle."
+    },
+    {
+      "prior_id": "P-03",
+      "stance": "accept",
+      "reason": "Typography compression is necessary because card readability is a direct operator complaint."
+    }
+  ],
+  "open_questions": [
+    "Should the triage rail show zero inline queue cards until a bucket is expanded, or always show one or two sampled items for context?",
+    "Should the Queue Console link deep-link into the relevant status bucket when overflow exists?"
+  ],
+  "next_round_focus": [
+    "Decide the smallest inline queue sample that still feels useful in triage.",
+    "Confirm whether overflow is best handled with disclosure, internal scroll, or a combined approach."
+  ]
+}
