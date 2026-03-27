@@ -3583,7 +3583,7 @@ Move completed entries here without deleting context.
 - Status: `resolved`
 - Severity: `S3`
 - First seen: `2026-03-27 17:39 UTC`
-- Last updated: `2026-03-27 17:56 UTC`
+- Last updated: `2026-03-27 18:19 UTC`
 - Reported by: `operator review`
 - Owner: `codex`
 - Area: `Incident Center triage UI / Action State rail`
@@ -3655,6 +3655,25 @@ Move completed entries here without deleting context.
   - `npm --prefix /opt/baseliner/ui run build` -> `pass`
   - `cd /opt/baseliner/ui && npx vitest run src/pages/IncidentCenterPage.test.tsx --reporter=basic` -> `pass`
   - `cd /opt/baseliner/ui && npx playwright test e2e/incident-center.visual.spec.ts --config playwright.config.ts` -> `pass`
+- Live validation before rollout:
+  - local built UI plus single-origin proxy against DB Check tenant data rendered `Action State` as `Showing 3 of 33`
+  - Claude round 2 -> `acceptable_to_rollout`
+  - Gemini round 2 -> `acceptable_to_rollout`
+- Live DB Check rollout verification:
+  - deployed tags:
+    - `baseliner-api:release-ee835f9d-20260327181236`
+    - `baseliner-ui:release-ee835f9d-20260327181236`
+  - `sudo kubectl -n baseliner-dbcheck1771548489 rollout status deployment/baseliner-dbcheck1771548489-ui --timeout=180s` -> `success`
+  - `sudo kubectl -n baseliner-dbcheck1771548489 rollout status deployment/baseliner-dbcheck1771548489-api --timeout=180s` -> `success`
+  - live Playwright against `https://dbcheck1771548489.baseliner.online/incident-center?tab=triage` rendered `Showing 3 of 33`
+  - live screenshots:
+    - `.artifacts/ui-audit-live/incident-center-2026-03-27/triage-live-dbcheck-after-rollout.png`
+    - `.artifacts/ui-audit-live/incident-center-2026-03-27/queue-live-dbcheck-after-rollout.png`
+  - control-plane instance `inst-783131dc` reported:
+    - `syncStatus: synced`
+    - `lastSyncAt: 2026-03-27T18:15:16Z`
+  - note:
+    - the sync event still reported the pre-existing tenant feed-sync warning (`POST /api/v1/admin/feed/sync-now -> http 500`), but the UI/api rollout itself completed and the tenant served the new Incident Center build successfully
 
 ### BUG-20260327-001
 

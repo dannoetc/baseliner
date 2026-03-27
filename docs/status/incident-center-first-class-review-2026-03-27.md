@@ -2,7 +2,7 @@
 
 Date: `2026-03-27`
 Owner: `codex`
-Status: `live_validated_ready_for_rollout`
+Status: `dbcheck_deployed_verified`
 
 ## Trigger
 
@@ -90,6 +90,32 @@ Status: `live_validated_ready_for_rollout`
 - Rollout gate result:
   - Claude round 2: `acceptable_to_rollout`
   - Gemini round 2: `acceptable_to_rollout`
+
+## DB Check Rollout
+
+- Commit released:
+  - `ee835f9d` (`Refine Incident Center queue triage workflow`)
+- Immutable tags:
+  - `baseliner-api:release-ee835f9d-20260327181236`
+  - `baseliner-ui:release-ee835f9d-20260327181236`
+- Release path:
+  - initial host-side run failed at k3s image import because this shell lacked access to `/run/k3s/containerd/containerd.sock`
+  - reran the same release with `sudo`, `--skip-build`, and the same immutable tag suffix
+  - control-plane sync result: `failed: 0`, `updatedInstanceIds: ["inst-783131dc"]`
+- Deployment verification:
+  - `sudo kubectl -n baseliner-dbcheck1771548489 get deployment ...` shows both `api` and `ui` on `release-ee835f9d-20260327181236`
+  - `sudo kubectl -n baseliner-dbcheck1771548489 rollout status deployment/baseliner-dbcheck1771548489-ui --timeout=180s` -> `success`
+  - `sudo kubectl -n baseliner-dbcheck1771548489 rollout status deployment/baseliner-dbcheck1771548489-api --timeout=180s` -> `success`
+  - live Playwright against the deployed tenant UI rendered:
+    - `Action State` -> `Showing 3 of 33`
+    - `Queue Console` tab present and functional
+  - live rollout screenshots:
+    - `/opt/baseliner/.artifacts/ui-audit-live/incident-center-2026-03-27/triage-live-dbcheck-after-rollout.png`
+    - `/opt/baseliner/.artifacts/ui-audit-live/incident-center-2026-03-27/queue-live-dbcheck-after-rollout.png`
+- Known non-blocking warning:
+  - control-plane instance detail reported `syncStatus: synced`, but the latest sync event still includes the pre-existing feed-sync warning:
+    - `POST /api/v1/admin/feed/sync-now -> http 500`
+  - this warning did not block the image rollout or the live Incident Center verification
 
 ## Accepted Direction
 
