@@ -233,6 +233,30 @@ def _try_run(cmd: list[str], timeout_s: float = 5.0) -> tuple[int | None, str, s
         return None, "", "", f"error:{type(e).__name__}"
 
 
+def _collect_tray_registry_diagnostic() -> dict[str, Any]:
+    diag: dict[str, Any] = {"managed_startup_registered": False, "command": None, "error": None}
+    
+    # We use a fast platform-independent check for tests to bypass the import
+    import os
+    if os.name != "nt":
+        diag["error"] = "not_windows"
+        return diag
+
+    try:
+        import winreg  # type: ignore
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as key:
+            try:
+                val, _ = winreg.QueryValueEx(key, "BaselinerAgentTray")
+                diag["managed_startup_registered"] = True
+                diag["command"] = str(val)
+            except OSError:
+                pass
+    except Exception as e:
+        diag["error"] = f"error:{type(e).__name__}"
+
+    return diag
+
+
 def _collect_winget_diagnostics(winget_path_hint: str | None) -> dict[str, Any]:
     candidates: list[str] = []
     if winget_path_hint:
@@ -378,6 +402,7 @@ def create_support_bundle(
 
     policy_summary = _collect_policy_summary(sd)
     winget_diag = _collect_winget_diagnostics(winget_path_hint)
+    tray_registry_diag = _collect_tray_registry_diagnostic()
 
     # Collect EventLog entries
     eventlog_entries = _collect_eventlog_entries(max_entries=200)
@@ -409,7 +434,8 @@ def create_support_bundle(
                 "hint": winget_path_hint,
                 "resolved_exe": winget_diag.get("resolved_exe"),
                 "version": winget_diag.get("version"),
-            }
+            },
+            "tray": tray_registry_diag,
         },
         "files": {"included": [], "skipped": []},
     }
@@ -439,6 +465,11 @@ def create_support_bundle(
             _zip_add_file(zf, p, f"logs/runs/{p.name}")
             included.append(f"logs/runs/{p.name}")
 
+        for prefix in ("installer-", "uninstall-", "update-"):
+            for p in _iter_files_under(sd / "logs", pattern=f"{prefix}*.log"):
+                _zip_add_file(zf, p, f"logs/deployment/{p.name}")
+                included.append(f"logs/deployment/{p.name}")
+
         for p in queued:
             _zip_add_file(zf, p, f"queue/{p.name}")
             included.append(f"queue/{p.name}")
@@ -457,6 +488,9 @@ def create_support_bundle(
 
         _write_json_to_zip(zf, "diagnostics/winget.json", winget_diag)
         included.append("diagnostics/winget.json")
+
+        _write_json_to_zip(zf, "diagnostics/tray.json", tray_registry_diag)
+        included.append("diagnostics/tray.json")
 
         # Add EventLog entries
         if eventlog_entries:

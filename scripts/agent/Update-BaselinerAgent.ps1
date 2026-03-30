@@ -8,7 +8,14 @@ param(
     [string]$LocalPayloadDir = "",
     [string]$Repository = "dannoetc/baseliner",
     [string]$CommitRef = "main",
-    [string]$TranscriptPath = ""
+    [string]$TranscriptPath = "",
+    [string]$EnrollToken = "",
+    [string]$BulkTokenId = "",
+    [string]$BulkSecret = "",
+    [string]$DeviceKey = $env:COMPUTERNAME,
+    [string]$TenantId = "",
+    [string]$Tags = "",
+    [switch]$ReEnroll
 )
 
 Set-StrictMode -Version Latest
@@ -27,7 +34,7 @@ function Start-UpdateTranscriptIfPossible {
         Write-Host "[INFO] Update transcript: $Path"
     }
     catch {
-        Write-Host "[WARN] Failed to start update transcript: $_"
+        Write-Host ("[WARN] Failed to start update transcript: " + $_)
     }
 }
 
@@ -164,21 +171,29 @@ if (-not $ServerUrl) {
 if (-not $ServerUrl) {
     throw "ServerUrl is required (pass -ServerUrl or ensure C:\ProgramData\Baseliner\agent.toml contains server_url)."
 }
+if ($EnrollToken -and ($BulkTokenId -or $BulkSecret)) {
+    Write-Host "[FAIL] Use either -EnrollToken or the -BulkTokenId/-BulkSecret pair."
+    exit 1
+}
+if (($BulkTokenId -and -not $BulkSecret) -or ($BulkSecret -and -not $BulkTokenId)) {
+    Write-Host "[FAIL] -BulkTokenId and -BulkSecret must be provided together."
+    exit 1
+}
 
 if (-not $LocalPayloadDir -and -not $PayloadBaseUrl) {
     $feed = ($FeedBaseUrl ?? "").Trim().TrimEnd("/")
     if (-not $feed) {
         try {
             $serverUri = [Uri]$ServerUrl
-            $host = $serverUri.Host
-            if ($host -like "api-*") {
-                $host = $host.Substring(4)
+            $serverHost = $serverUri.Host
+            if ($serverHost -like "api-*") {
+                $serverHost = $serverHost.Substring(4)
             }
             $portPart = ""
             if (-not $serverUri.IsDefaultPort) {
                 $portPart = ":" + $serverUri.Port
             }
-            $feed = "$($serverUri.Scheme)://$host$portPart/agent/latest"
+            $feed = "$($serverUri.Scheme)://$serverHost$portPart/agent/latest"
         } catch {
             $feed = ""
         }
@@ -213,19 +228,26 @@ if ($LocalPayloadDir) {
     Write-Host "[INFO] Copying local payload from: $LocalPayloadDir"
     Copy-LocalPayload -SourceDir $LocalPayloadDir -DestinationDir $workDir
     if (-not (Test-Path -LiteralPath $manifestPath)) {
-        throw "Local payload missing manifest.txt: $LocalPayloadDir"
+        Write-Host "[FAIL] Local payload missing manifest.txt: $LocalPayloadDir"
+        exit 2
     }
 }
 else {
     Write-Host "[INFO] Downloading payload manifest: $ManifestUrl"
-    Download-File -Url $ManifestUrl -Destination $manifestPath
+    try {
+        Download-File -Url $ManifestUrl -Destination $manifestPath
+    } catch {
+        Write-Host ("[FAIL] Failed to download payload manifest: " + $_)
+        exit 2
+    }
+
     if ($HashManifestUrl) {
         try {
             Write-Host "[INFO] Downloading payload hash manifest: $HashManifestUrl"
             Download-File -Url $HashManifestUrl -Destination $hashManifestPath
         }
         catch {
-            Write-Host "[WARN] Could not download hash manifest: $_"
+            Write-Host ("[WARN] Could not download hash manifest: " + $_)
         }
     }
 }
@@ -234,7 +256,8 @@ $entries = Get-Content -LiteralPath $manifestPath | ForEach-Object { $_.Trim() }
     $_ -and -not $_.StartsWith("#")
 }
 if (-not $entries -or $entries.Count -lt 2) {
-    throw "Payload manifest is empty or invalid: $ManifestUrl"
+    Write-Host "[FAIL] Payload manifest is empty or invalid: $ManifestUrl"
+    exit 2
 }
 
 if (-not $LocalPayloadDir) {
@@ -242,21 +265,89 @@ if (-not $LocalPayloadDir) {
         $url = "$PayloadBaseUrl/$rel"
         $dest = Join-Path $workDir $rel
         Write-Host "[INFO] Downloading $rel"
-        Download-File -Url $url -Destination $dest
+        try {
+            Download-File -Url $url -Destination $dest
+        } catch {
+            Write-Host ("[FAIL] Failed to download payload component " + $rel + ": " + $_)
+            exit 2
+        }
     }
 }
 
-Assert-ManifestHashes -RootDir $workDir -HashManifestPath $hashManifestPath
+try {
+    Assert-ManifestHashes -RootDir $workDir -HashManifestPath $hashManifestPath
+} catch {
+    Write-Host ("[FAIL] Hash verification failed: " + $_)
+    exit 3
+}
 
 $installer = Join-Path $workDir "Install-BaselinerAgent.ps1"
 if (-not (Test-Path -LiteralPath $installer)) {
-    throw "Install-BaselinerAgent.ps1 not found in downloaded payload"
+    Write-Host "[FAIL] Install-BaselinerAgent.ps1 not found in downloaded payload"
+    exit 4
 }
 
-Write-Host "[INFO] Running installer (upgrade mode)"
-& $installer -ServerUrl $ServerUrl -SkipEnroll -StartNow
+if (-not $DeviceKey) {
+    $DeviceKey = $env:COMPUTERNAME
+}
+$programData = [Environment]::GetFolderPath("CommonApplicationData")
+if (-not $programData) { $programData = "C:\ProgramData" }
+$tokenPath = Join-Path $programData "Baseliner\device_token.dpapi"
+$hasExistingToken = Test-Path -LiteralPath $tokenPath
+$hasEnrollmentMaterial = (-not [string]::IsNullOrWhiteSpace($EnrollToken)) -or (-not [string]::IsNullOrWhiteSpace($BulkTokenId))
+$requiresEnrollment = $ReEnroll.IsPresent -or (-not $hasExistingToken)
+
+if ($requiresEnrollment -and -not $hasEnrollmentMaterial) {
+    Write-Host "[FAIL] This device is not enrolled. Pass -EnrollToken or -BulkTokenId/-BulkSecret so the updater can complete bootstrap enrollment."
+    exit 1
+}
+
+if ($requiresEnrollment) {
+    Write-Host "[INFO] Running installer in bootstrap enrollment mode"
+}
+else {
+    Write-Host "[INFO] Running installer in update mode (existing enrollment retained)"
+}
+
+if ($requiresEnrollment -and $ReEnroll.IsPresent) {
+    Write-Host "[INFO] ReEnroll requested; device will be re-enrolled during update"
+}
+
+if ($requiresEnrollment -and -not $DeviceKey) {
+    Write-Host "[FAIL] DeviceKey is required when bootstrap enrollment is needed."
+    exit 1
+}
+
+if ($requiresEnrollment) {
+    $installerArgs = @("-ServerUrl", $ServerUrl, "-StartNow", "-DeviceKey", $DeviceKey)
+    if ($ReEnroll) {
+        $installerArgs += "-ReEnroll"
+    }
+    if ($TenantId) {
+        $installerArgs += @("-TenantId", $TenantId)
+    }
+    if ($Tags) {
+        $installerArgs += @("-Tags", $Tags)
+    }
+    if ($BulkTokenId) {
+        $installerArgs += @("-BulkTokenId", $BulkTokenId, "-BulkSecret", $BulkSecret)
+    }
+    else {
+        $installerArgs += @("-EnrollToken", $EnrollToken)
+    }
+}
+else {
+    $installerArgs = @("-ServerUrl", $ServerUrl, "-SkipEnroll", "-StartNow")
+    if ($TenantId) {
+        $installerArgs += @("-TenantId", $TenantId)
+    }
+}
+
+Write-Host "[INFO] Invoking installer"
+& $installer @installerArgs
 if ($LASTEXITCODE -ne 0) {
-    throw "Installer exited with code $LASTEXITCODE"
+    Write-Host "[FAIL] Installer exited with code $LASTEXITCODE"
+    exit 4
 }
 
 Write-Host "[OK] Agent update completed"

@@ -17,6 +17,8 @@ The packaging bundle contains:
 - `baseliner-agent\...` (PyInstaller onedir output)
 - `Install-BaselinerAgent.ps1`
 - `Uninstall-BaselinerAgent.ps1`
+- `Update-BaselinerAgent.ps1` (in-place upgrade from the feed)
+- `Repair-BaselinerAgent.ps1` — repairs service registration and ACLs without reinstalling
 
 ### Build + bundle
 
@@ -166,6 +168,29 @@ $Cfg = Join-Path $State "agent.toml"
 ```
 
 The command prints the created zip path.
+
+## Repair
+
+If the `BaselinerAgent` service is broken but the binary is intact (wrong `binPath`, degraded
+ACLs), run the repair script from an elevated terminal. It is included in the bundle and published
+next to the updater in the feed:
+
+```powershell
+pwsh -File "C:\Path\To\Repair-BaselinerAgent.ps1"
+```
+
+The script: stops the service if running, verifies the binary exists, re-creates or reconfigures
+the service registration, resets failure recovery actions, repairs NTFS ACLs on the install and
+data directories, and restarts the service.
+
+If the binary is missing, a full reinstall via the bundle is required.
+
+## Support bundle — diagnostics
+
+The `support-bundle` command includes a `diagnostics/tray.json` entry that records whether the
+agent tray app startup entry is registered in
+`HKLM\Software\Microsoft\Windows\CurrentVersion\Run`. This is useful for verifying managed
+deployments where the tray is expected (or explicitly not expected).
 
 ## Script and software library resolution
 

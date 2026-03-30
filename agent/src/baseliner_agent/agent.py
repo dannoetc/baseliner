@@ -342,7 +342,12 @@ def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
         elif rtype == "script.powershell":
             fp["exit_code"] = validate.get("exit_code", detect.get("exit_code"))
         else:
-            fp["status_validate"] = it.get("status_validate")
+            # Use the structured result JSON from validate, falling back to detect
+            # when validate was skipped (resource already compliant — fast path).
+            obs = validate.get("result") if validate else None
+            if obs is None and detect:
+                obs = detect.get("result")
+            fp["observed_result"] = obs
 
         fps.append(fp)
 
@@ -410,72 +415,147 @@ def _apply_resource_transitions(
     transitions: dict[str, int] = {}
 
     for item in items:
-        if str(item.get("resource_type") or "").strip() != "winget.package":
-            continue
+        rtype = str(item.get("resource_type") or "").strip()
 
-        evidence = _as_dict(item.get("evidence"))
-        detect = _as_dict(evidence.get("detect"))
-        validate = _as_dict(evidence.get("validate"))
-        confidence = _as_dict(validate.get("confidence"))
+        if rtype == "winget.package":
+            evidence = _as_dict(item.get("evidence"))
+            detect = _as_dict(evidence.get("detect"))
+            validate = _as_dict(evidence.get("validate"))
+            confidence = _as_dict(validate.get("confidence"))
 
-        key = _winget_resource_key(item)
-        if key == "winget.package::":
-            continue
+            key = _winget_resource_key(item)
+            if key == "winget.package::":
+                continue
 
-        to_presence = _presence_label(validate.get("installed", detect.get("installed")))
-        to_version = str(validate.get("version") or detect.get("version") or "")
-        confidence_level = str(confidence.get("level") or "unknown")
-        to_fingerprint = _state_fingerprint(to_presence, to_version, confidence_level)
+            to_presence = _presence_label(validate.get("installed", detect.get("installed")))
+            to_version = str(validate.get("version") or detect.get("version") or "")
+            confidence_level = str(confidence.get("level") or "unknown")
+            to_fingerprint = _state_fingerprint(to_presence, to_version, confidence_level)
 
-        previous = _as_dict(index.get(key))
-        from_presence = str(previous.get("presence") or "unknown")
-        from_version = str(previous.get("version") or "")
+            previous = _as_dict(index.get(key))
+            from_presence = str(previous.get("presence") or "unknown")
+            from_version = str(previous.get("version") or "")
 
-        event_type = _compute_transition(from_presence, to_presence, from_version, to_version)
-        changed_by_agent = bool(item.get("changed"))
-        if event_type == "no_change" and previous and previous.get("fingerprint") != to_fingerprint:
-            event_type = "state_uncertain"
+            event_type = _compute_transition(from_presence, to_presence, from_version, to_version)
+            changed_by_agent = bool(item.get("changed"))
+            if event_type == "no_change" and previous and previous.get("fingerprint") != to_fingerprint:
+                event_type = "state_uncertain"
 
-        transition = {
-            "event_type": event_type,
-            "from_presence": from_presence,
-            "to_presence": to_presence,
-            "from_version": from_version,
-            "to_version": to_version,
-            "changed_by_agent": changed_by_agent,
-            "reason_codes": confidence.get("reasons")
-            if isinstance(confidence.get("reasons"), list)
-            else [],
-        }
-        evidence["transition"] = transition
-        item["evidence"] = evidence
+            transition = {
+                "event_type": event_type,
+                "from_presence": from_presence,
+                "to_presence": to_presence,
+                "from_version": from_version,
+                "to_version": to_version,
+                "changed_by_agent": changed_by_agent,
+                "reason_codes": confidence.get("reasons")
+                if isinstance(confidence.get("reasons"), list)
+                else [],
+            }
+            evidence["transition"] = transition
+            item["evidence"] = evidence
 
-        if event_type != "no_change":
-            transitions[event_type] = transitions.get(event_type, 0) + 1
-            logs.append(
-                {
-                    "ts": now,
-                    "level": "info",
-                    "message": "resource state transition",
-                    "data": {
-                        "resource_type": item.get("resource_type"),
-                        "resource_id": item.get("resource_id"),
-                        **transition,
-                    },
-                    "run_item_ordinal": item.get("ordinal"),
-                }
+            if event_type != "no_change":
+                transitions[event_type] = transitions.get(event_type, 0) + 1
+                logs.append(
+                    {
+                        "ts": now,
+                        "level": "info",
+                        "message": "resource state transition",
+                        "data": {
+                            "resource_type": item.get("resource_type"),
+                            "resource_id": item.get("resource_id"),
+                            **transition,
+                        },
+                        "run_item_ordinal": item.get("ordinal"),
+                    }
+                )
+
+            index[key] = {
+                "resource_type": item.get("resource_type"),
+                "resource_id": item.get("resource_id"),
+                "package_id": detect.get("requested_package_id"),
+                "presence": to_presence,
+                "version": to_version,
+                "confidence_level": confidence_level,
+                "fingerprint": to_fingerprint,
+                "last_seen_at": now,
+            }
+
+        elif rtype:
+            # Generic compliance state tracking for all non-winget resource types.
+            rid = str(item.get("resource_id") or "").strip()
+            if not rid:
+                continue
+            key = f"{rtype}:{rid}"
+
+            evidence = _as_dict(item.get("evidence"))
+            detect = _as_dict(evidence.get("detect"))
+            validate = _as_dict(evidence.get("validate"))
+
+            compliant_after = item.get("compliant_after")
+            if compliant_after is None:
+                # Skip resources with indeterminate compliance (errored/unsupported).
+                continue
+
+            # Content-addressable fingerprint from observed state JSON.
+            obs = validate.get("result") if validate else None
+            if obs is None and detect:
+                obs = detect.get("result")
+            fp_raw = json.dumps(
+                {"compliant": compliant_after, "result": obs},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
             )
+            to_fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
 
-        index[key] = {
-            "resource_type": item.get("resource_type"),
-            "resource_id": item.get("resource_id"),
-            "package_id": detect.get("requested_package_id"),
-            "presence": to_presence,
-            "version": to_version,
-            "confidence_level": confidence_level,
-            "fingerprint": to_fingerprint,
-            "last_seen_at": now,
-        }
+            previous = _as_dict(index.get(key))
+            prev_compliant = previous.get("compliant")
+            changed_by_agent = bool(item.get("changed"))
+
+            if not previous:
+                event_type = "no_change"
+            elif prev_compliant is True and not compliant_after:
+                event_type = "drifted"
+            elif prev_compliant is False and compliant_after:
+                event_type = "remediated"
+            elif previous.get("fingerprint") != to_fingerprint:
+                event_type = "state_changed"
+            else:
+                event_type = "no_change"
+
+            transition = {
+                "event_type": event_type,
+                "compliant_after": compliant_after,
+                "changed_by_agent": changed_by_agent,
+            }
+            evidence["transition"] = transition
+            item["evidence"] = evidence
+
+            if event_type != "no_change":
+                transitions[event_type] = transitions.get(event_type, 0) + 1
+                logs.append(
+                    {
+                        "ts": now,
+                        "level": "info",
+                        "message": "resource state transition",
+                        "data": {
+                            "resource_type": rtype,
+                            "resource_id": rid,
+                            **transition,
+                        },
+                        "run_item_ordinal": item.get("ordinal"),
+                    }
+                )
+
+            index[key] = {
+                "resource_type": rtype,
+                "resource_id": rid,
+                "compliant": compliant_after,
+                "fingerprint": to_fingerprint,
+                "last_seen_at": now,
+            }
 
     # Keep state bounded by recency.
     if len(index) > _RESOURCE_STATE_MAX_ENTRIES:
@@ -570,7 +650,6 @@ def _load_scriptlib_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
             return data
     except Exception:
         return {}
-    return {}
     return {}
 
 

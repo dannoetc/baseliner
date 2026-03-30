@@ -41,6 +41,8 @@ Bundle contents:
 - `baseliner-agent.exe` + supporting files (PyInstaller onedir output, flat in the zip)
 - `Install-BaselinerAgent.ps1`
 - `Uninstall-BaselinerAgent.ps1`
+- `Update-BaselinerAgent.ps1`
+- `Repair-BaselinerAgent.ps1`
 - `README.md`
 
 ## Install (RMM / manual)
@@ -150,6 +152,19 @@ The updater now supports:
 - deterministic update transcripts under `C:\\ProgramData\\Baseliner\\logs\\update-<timestamp>.log`
 - local payload validation with `-LocalPayloadDir`
 - optional hash verification through `manifest.sha256`
+- bootstrap enrollment when `-EnrollToken` or `-BulkTokenId/-BulkSecret` are provided on a not-yet-enrolled device
+- fail-fast protection on fresh hosts when enrollment material is missing
+
+## Repair
+
+If the service registration or ACLs drift but the installed binary is still present, run:
+
+```powershell
+pwsh -File .\Repair-BaselinerAgent.ps1
+```
+
+The repair script re-applies the service `binPath`, service environment, failure actions, and
+restricted ACLs used by the installer, then verifies the service can reach `Running`.
 
 ## Intune Win32 App
 

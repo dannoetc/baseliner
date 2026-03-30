@@ -54,6 +54,7 @@ function Invoke-Python {
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $agentRoot = Split-Path -Parent $here
+$repoRoot = Split-Path -Parent $agentRoot
 
 Push-Location $agentRoot
 $origTemp = $env:TEMP
@@ -304,6 +305,8 @@ try {
         Copy-Item -Recurse -Force -Path (Join-Path $agentRoot "dist\baseliner-agent\*") -Destination $stage
         Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\Install-BaselinerAgent.ps1") -Destination (Join-Path $stage "Install-BaselinerAgent.ps1")
         Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\Uninstall-BaselinerAgent.ps1") -Destination (Join-Path $stage "Uninstall-BaselinerAgent.ps1")
+        Copy-Item -Force -LiteralPath (Join-Path $repoRoot "scripts\agent\Update-BaselinerAgent.ps1") -Destination (Join-Path $stage "Update-BaselinerAgent.ps1")
+        Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\Repair-BaselinerAgent.ps1") -Destination (Join-Path $stage "Repair-BaselinerAgent.ps1")
         Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\README.md") -Destination (Join-Path $stage "README.md")
 
         $zipPath = Join-Path $outDir "baseliner-agent-bundle.zip"

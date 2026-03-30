@@ -87,8 +87,24 @@ $svcName = "BaselinerAgent"
 $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
 if ($svc) {
     Write-Host "== removing Windows service: $svcName =="
-    try { if ($svc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue } } catch { }
-    try { sc.exe delete $svcName | Out-Null } catch { }
+    try {
+        if ($svc.Status -eq 'Running') {
+            Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+        }
+    } catch { Write-Host "[WARN] Could not stop service $svcName cleanly: ""$($Error[0])""" }
+    
+    try {
+        $svcObj = Get-WmiObject -Class Win32_Service -Filter "Name='$svcName'"
+        if ($svcObj) { $svcObj.delete() | Out-Null }
+        else { sc.exe delete $svcName | Out-Null }
+        Start-Sleep -Seconds 2
+    } catch {
+        try { sc.exe delete $svcName | Out-Null } catch { }
+    }
+}
+else {
+    Write-Host "== Windows service $svcName not found, skipping =="
 }
 
 if (Test-Path -LiteralPath $InstallDir) {
@@ -109,3 +125,11 @@ if ($PurgeData -and (Test-Path -LiteralPath $DataDir)) {
     Write-Host "== removing data =="
     try { Remove-Item -Recurse -Force -LiteralPath $DataDir } catch { }
 }
+else {
+    $logsDir = Join-Path $DataDir "logs"
+    if (Test-Path -LiteralPath $logsDir) {
+        Write-Host "== PurgeData not set: retaining logs in $logsDir =="
+    }
+}
+
+exit 0

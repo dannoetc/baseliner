@@ -1671,3 +1671,138 @@ if ($exit -eq 0) { exit 0 } else { exit $exit }
             validate_timeout_s=validate_timeout_s,
             base_evidence={"meta": spec},
         )
+
+
+class WindowsScheduledTaskHandler(_WindowsPowerShellResourceHandler):
+    """Manage Windows Scheduled Task presence and enabled/disabled state.
+
+    Supported fields:
+      task_name   (required) - task name, e.g. "USO_UxBroker"
+      task_path   (optional) - folder path, e.g. "\\Microsoft\\Windows\\UpdateOrchestrator\\"
+                               defaults to "\\" (root)
+      ensure      (optional) - "present" (default) or "absent"
+      enabled     (optional) - true/false to enforce enabled state; omit to skip
+    """
+
+    resource_type = "windows.scheduled_task"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-scheduled-task")
+        started_at = utcnow_iso()
+        task_name = str(res.get("task_name") or "").strip()
+        if not task_name:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="task_name",
+            )
+        task_path = str(res.get("task_path") or "\\").strip()
+        if not task_path.endswith("\\"):
+            task_path += "\\"
+
+        enabled_raw = res.get("enabled")
+        enabled_desired: bool | None = None
+        if enabled_raw is not None:
+            enabled_desired = bool(enabled_raw)
+
+        spec = {
+            "task_name": task_name,
+            "task_path": task_path,
+            "ensure": ensure,
+            "enabled": enabled_desired,
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$task = Get-ScheduledTask -TaskName $spec.task_name -TaskPath $spec.task_path `
+        -ErrorAction SilentlyContinue
+$exists = $null -ne $task
+$taskState = if ($exists) { "$($task.State)" } else { $null }
+$isEnabled = if ($exists) { $task.State -ne 'Disabled' } else { $null }
+$reasons = @()
+$compliant = $false
+if ($spec.ensure -eq "absent") {
+  $compliant = -not $exists
+  if ($exists) { $reasons += "task_exists" }
+} else {
+  if (-not $exists) {
+    $reasons += "task_not_found"
+  } else {
+    $compliant = $true
+    if ($null -ne $spec.enabled) {
+      $want = [bool]$spec.enabled
+      if ($want -and -not $isEnabled) { $compliant = $false; $reasons += "task_disabled" }
+      if (-not $want -and $isEnabled)  { $compliant = $false; $reasons += "task_enabled" }
+    }
+  }
+}
+@{
+  task_name  = $spec.task_name
+  task_path  = $spec.task_path
+  exists     = $exists
+  state      = $taskState
+  enabled    = $isEnabled
+  reasons    = $reasons
+  compliant  = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$task = Get-ScheduledTask -TaskName $spec.task_name -TaskPath $spec.task_path `
+        -ErrorAction SilentlyContinue
+if ($spec.ensure -eq "absent") {
+  if ($null -ne $task) {
+    Unregister-ScheduledTask -TaskName $spec.task_name -TaskPath $spec.task_path `
+      -Confirm:$false -ErrorAction SilentlyContinue
+    @{changed=$true; action="remove"} | ConvertTo-Json -Compress
+  } else {
+    @{changed=$false; action="no_change"} | ConvertTo-Json -Compress
+  }
+  exit 0
+}
+if ($null -eq $task) {
+  @{changed=$false; action="task_not_found"; error="cannot create task via policy"} | ConvertTo-Json -Compress
+  exit 1
+}
+if ($null -ne $spec.enabled) {
+  $want = [bool]$spec.enabled
+  if ($want -and $task.State -eq 'Disabled') {
+    Enable-ScheduledTask -TaskName $spec.task_name -TaskPath $spec.task_path `
+      -ErrorAction SilentlyContinue | Out-Null
+    @{changed=$true; action="enable"} | ConvertTo-Json -Compress
+    exit 0
+  }
+  if (-not $want -and $task.State -ne 'Disabled') {
+    Disable-ScheduledTask -TaskName $spec.task_name -TaskPath $spec.task_path `
+      -ErrorAction SilentlyContinue | Out-Null
+    @{changed=$true; action="disable"} | ConvertTo-Json -Compress
+    exit 0
+  }
+}
+@{changed=$false; action="no_change"} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            resource=res,
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )

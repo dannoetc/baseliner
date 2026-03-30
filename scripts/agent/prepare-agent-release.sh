@@ -9,6 +9,7 @@ manifest_path="${payload_dir}/manifest.txt"
 hash_manifest_path="${payload_dir}/manifest.sha256"
 updater_path="${BASELINER_AGENT_UPDATER_PATH:-${repo_root}/scripts/agent/Update-BaselinerAgent.ps1}"
 version_file="${BASELINER_AGENT_VERSION_FILE:-${repo_root}/agent/src/baseliner_agent/__init__.py}"
+repair_path="${repo_root}/agent/packaging/Repair-BaselinerAgent.ps1"
 
 if [[ ! -d "${payload_dir}" ]]; then
   echo "missing payload directory: ${payload_dir}" >&2
@@ -16,6 +17,10 @@ if [[ ! -d "${payload_dir}" ]]; then
 fi
 if [[ ! -f "${updater_path}" ]]; then
   echo "missing updater script: ${updater_path}" >&2
+  exit 1
+fi
+if [[ ! -f "${repair_path}" ]]; then
+  echo "missing repair script: ${repair_path}" >&2
   exit 1
 fi
 
@@ -45,11 +50,13 @@ rm -rf "${versioned_dir}"
 mkdir -p "${versioned_dir}"
 cp -a "${payload_dir}/." "${versioned_dir}/"
 cp -f "${updater_path}" "${versioned_dir}/Update-BaselinerAgent.ps1"
+cp -f "${repair_path}" "${versioned_dir}/Repair-BaselinerAgent.ps1"
 
 rm -rf "${latest_stage_dir}" "${latest_backup_dir}"
 mkdir -p "${latest_stage_dir}"
 cp -a "${payload_dir}/." "${latest_stage_dir}/"
 cp -f "${updater_path}" "${latest_stage_dir}/Update-BaselinerAgent.ps1"
+cp -f "${repair_path}" "${latest_stage_dir}/Repair-BaselinerAgent.ps1"
 mkdir -p "$(dirname "${latest_dir}")"
 if [[ -d "${latest_dir}" ]]; then
   mv "${latest_dir}" "${latest_backup_dir}"

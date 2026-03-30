@@ -21,6 +21,8 @@ def test_build_agent_bootstraps_venv_without_ensurepip_creation() -> None:
     assert "Bootstrapping build venv pip via host pip" in text
     assert ".dotnet\\dotnet.exe" in text
     assert "dotnet publish" in text
+    assert 'Update-BaselinerAgent.ps1") -Destination' in text
+    assert 'Repair-BaselinerAgent.ps1") -Destination' in text
 
 
 def test_install_script_stops_running_agent_before_copy() -> None:
@@ -63,6 +65,9 @@ def test_update_script_supports_local_payload_hashes_and_transcript() -> None:
     assert "manifest.sha256" in text
     assert "Assert-ManifestHashes" in text
     assert "Update transcript" in text
+    assert "BulkTokenId" in text
+    assert "device_token.dpapi" in text
+    assert "bootstrap enrollment mode" in text
 
 
 def test_prepare_release_script_generates_hash_manifest() -> None:
@@ -70,6 +75,7 @@ def test_prepare_release_script_generates_hash_manifest() -> None:
 
     assert 'hash_manifest_path="${payload_dir}/manifest.sha256"' in text
     assert 'sha256sum "${rel}"' in text
+    assert 'cp -f "${repair_path}" "${publish_dir}/Repair-BaselinerAgent.ps1"' in text
 
 
 def test_update_smoke_script_exercises_updater() -> None:

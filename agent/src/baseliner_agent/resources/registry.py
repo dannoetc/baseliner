@@ -17,6 +17,7 @@ from .windows_resources import (
     WindowsLocalUserHandler,
     WindowsRegistryKeyHandler,
     WindowsRegistryValueHandler,
+    WindowsScheduledTaskHandler,
     WindowsServiceHandler,
     WindowsUserRightsAssignmentHandler,
 )
@@ -43,6 +44,7 @@ def default_handlers(
     windows_bitlocker_volume = WindowsBitLockerVolumeHandler()
     windows_audit_policy = WindowsAuditPolicyHandler()
     windows_user_rights_assignment = WindowsUserRightsAssignmentHandler()
+    windows_scheduled_task = WindowsScheduledTaskHandler()
     return {
         winget.resource_type: winget,
         ps.resource_type: ps,
@@ -59,4 +61,5 @@ def default_handlers(
         windows_bitlocker_volume.resource_type: windows_bitlocker_volume,
         windows_audit_policy.resource_type: windows_audit_policy,
         windows_user_rights_assignment.resource_type: windows_user_rights_assignment,
+        windows_scheduled_task.resource_type: windows_scheduled_task,
     }

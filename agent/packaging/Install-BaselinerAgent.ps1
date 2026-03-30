@@ -540,7 +540,8 @@ $hasToken = Test-Path -LiteralPath $tokenPath
 if (-not $SkipEnroll) {
     if ($ReEnroll -or (-not $hasToken)) {
         if (-not $EnrollToken -and -not $BulkTokenId) {
-            throw "EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll)."
+            Write-Host "[FAIL] EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll)."
+            exit 1
         }
         Write-Host "[INFO] Enrolling device..."
         $enrollArgs = @(
@@ -560,7 +561,10 @@ if (-not $SkipEnroll) {
             $enrollArgs += @("--tags", $Tags)
         }
         & $exePath @enrollArgs
-        if ($LASTEXITCODE -ne 0) { throw "Enroll failed: exit_code=$LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[FAIL] Enroll failed: exit_code=$LASTEXITCODE"
+            exit 1
+        }
         Write-Host "[OK] Enrolled."
     }
     else {
@@ -598,25 +602,31 @@ catch {
 # Compose binPath - include --service to force service mode
 $binPath = '"' + $exePath + '" --service'
 
-# If service exists, update config; otherwise create it.
-$existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
-if ($existingSvc) {
-    Write-Host "[INFO] Service exists; updating configuration"
-    try {
-        if ($existingSvc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+try {
+    # If service exists, update config; otherwise create it.
+    $existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+    if ($existingSvc) {
+        Write-Host "[INFO] Service exists; updating configuration"
+        try {
+            if ($existingSvc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+        }
+        catch { }
+        Invoke-ScOrThrow -Arguments @("config", $svcName, "binPath=", $binPath, "start=", "auto") -Action "config"
+        Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
     }
-    catch { }
-    Invoke-ScOrThrow -Arguments @("config", $svcName, "binPath=", $binPath, "start=", "auto") -Action "config"
-    Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
-}
-else {
-    Invoke-ScOrThrow -Arguments @("create", $svcName, "binPath=", $binPath, "start=", "auto", "DisplayName=", "$svcDisplay") -Action "create"
-    Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
+    else {
+        Invoke-ScOrThrow -Arguments @("create", $svcName, "binPath=", $binPath, "start=", "auto", "DisplayName=", "$svcDisplay") -Action "create"
+        Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
+    }
+} catch {
+    Write-Host "[FAIL] Service registration failed: ""$($Error[0])"""
+    exit 5
 }
 
 $svcCheck = Get-Service -Name $svcName -ErrorAction SilentlyContinue
 if (-not $svcCheck) {
-    throw "Service $svcName was not found after install/update."
+    Write-Host "[FAIL] Service $svcName was not found after install/update."
+    exit 5
 }
 
 # Set environment variable for service to know it should run in service mode
@@ -632,8 +642,26 @@ Write-Host "[OK] Service installed/updated: $svcName"
 
 if ($StartNow) {
     Write-Host "[INFO] Starting service..."
-    Start-Service -Name $svcName
-    Write-Host "[OK] Started."
+    try {
+        Start-Service -Name $svcName
+        # Verify it actually reached Running state
+        $runningError = $null
+        try {
+            (Get-Service -Name $svcName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        } catch {
+            $runningError = $_
+        }
+        $finalState = (Get-Service -Name $svcName).Status
+        if ($finalState -eq 'Running') {
+            Write-Host "[OK] Started."
+        } else {
+            Write-Host "[FAIL] Service start failed or timed out. Final state: $finalState. Error: $runningError"
+            exit 6
+        }
+    } catch {
+        Write-Host "[FAIL] Service start failed: ""$($Error[0])"""
+        exit 6
+    }
 }
 
 Write-Host ""

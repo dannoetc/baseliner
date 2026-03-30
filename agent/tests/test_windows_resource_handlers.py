@@ -31,6 +31,7 @@ from baseliner_agent.resources.windows_resources import (  # noqa: E402
     WindowsFirewallProfileHandler,
     WindowsFirewallRuleHandler,
     WindowsLocalGroupHandler,
+    WindowsScheduledTaskHandler,
     WindowsLocalGroupMemberHandler,
     WindowsLocalUserHandler,
     WindowsRegistryKeyHandler,
@@ -458,3 +459,141 @@ def test_windows_user_rights_assignment_normalizes_named_principals_to_sids(monk
     assert any("Resolve-PrincipalCanonical" in script for script in scripts)
     assert any("Resolve-PrincipalInfValue" in script for script in scripts)
     assert any("TrimStart('*')" in script for script in scripts)
+
+
+# ---------------------------------------------------------------------------
+# WindowsScheduledTaskHandler
+# ---------------------------------------------------------------------------
+
+
+def test_scheduled_task_handler_already_compliant(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(
+            exit_code=0,
+            stdout='{"task_name":"Foo","task_path":"\\\\","exists":true,"state":"Ready","enabled":true,"reasons":[],"compliant":true}',
+        ),
+    )
+
+    handler = WindowsScheduledTaskHandler()
+    result = handler.run(
+        {"id": "task-foo", "task_name": "Foo", "ensure": "present"},
+        ordinal=0,
+        mode="audit",
+    )
+
+    assert result.success is True
+    assert result.item["status_detect"] == "ok"
+    assert result.item["status_remediate"] == "skipped"
+    assert result.item["changed"] is False
+
+
+def test_scheduled_task_handler_audit_non_compliant_task_enabled(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(
+            exit_code=1,
+            stdout='{"task_name":"Telemetry","task_path":"\\\\","exists":true,"state":"Ready","enabled":true,"reasons":["task_enabled"],"compliant":false}',
+        ),
+    )
+
+    handler = WindowsScheduledTaskHandler()
+    result = handler.run(
+        {
+            "id": "task-telemetry",
+            "task_name": "Telemetry",
+            "ensure": "present",
+            "enabled": False,
+        },
+        ordinal=1,
+        mode="audit",
+    )
+
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"
+    assert result.item["status_remediate"] == "skipped"
+    detect_result = result.item["evidence"]["detect"]["result"]
+    assert detect_result is not None
+    assert "task_enabled" in detect_result["reasons"]
+
+
+def test_scheduled_task_handler_enforce_disables_task(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(
+                exit_code=1,
+                stdout='{"task_name":"Telemetry","task_path":"\\\\","exists":true,"state":"Ready","enabled":true,"reasons":["task_enabled"],"compliant":false}',
+            ),
+            _Result(exit_code=0, stdout='{"changed":true,"action":"disable"}'),
+            _Result(
+                exit_code=0,
+                stdout='{"task_name":"Telemetry","task_path":"\\\\","exists":true,"state":"Disabled","enabled":false,"reasons":[],"compliant":true}',
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+
+    handler = WindowsScheduledTaskHandler()
+    result = handler.run(
+        {
+            "id": "task-telemetry",
+            "task_name": "Telemetry",
+            "ensure": "present",
+            "enabled": False,
+        },
+        ordinal=2,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert result.item["changed"] is True
+    assert result.item["status_remediate"] == "ok"
+    assert result.item["status_validate"] == "ok"
+    assert result.item["evidence"]["remediate"]["result"]["action"] == "disable"
+
+
+def test_scheduled_task_handler_enforce_absent_removes_task(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(
+                exit_code=1,
+                stdout='{"task_name":"BadTask","task_path":"\\\\","exists":true,"state":"Ready","enabled":true,"reasons":["task_exists"],"compliant":false}',
+            ),
+            _Result(exit_code=0, stdout='{"changed":true,"action":"remove"}'),
+            _Result(
+                exit_code=0,
+                stdout='{"task_name":"BadTask","task_path":"\\\\","exists":false,"state":null,"enabled":null,"reasons":[],"compliant":true}',
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+
+    handler = WindowsScheduledTaskHandler()
+    result = handler.run(
+        {"id": "task-bad", "task_name": "BadTask", "ensure": "absent"},
+        ordinal=3,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert result.item["changed"] is True
+    assert result.item["evidence"]["remediate"]["result"]["action"] == "remove"
+
+
+def test_scheduled_task_handler_missing_task_name() -> None:
+    handler = WindowsScheduledTaskHandler()
+    result = handler.run({"id": "task-x", "ensure": "present"}, ordinal=0, mode="enforce")
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"
+    assert result.item["error"]["type"] == "invalid_resource"
+
+
+def test_scheduled_task_registered_in_default_handlers() -> None:
+    handlers = default_handlers()
+    assert "windows.scheduled_task" in handlers

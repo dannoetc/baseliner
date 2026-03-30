@@ -246,6 +246,72 @@ Purpose:
 - Live control-plane API:
   - `POST /api/instances/sync` for `inst-783131dc` -> `HTTP 200`
   - response: `updated=1`, `failed=0`
+### BUG-20260330-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-30`
+- Last updated: `2026-03-30`
+- Reported by: code review of agent deployment handoff
+- Owner: codex
+- Area: `agent / deployment packaging and bootstrap`
+- Environment: `scripts/agent/Update-BaselinerAgent.ps1`, `agent/packaging/*`, deployment docs
+
+#### Symptoms
+
+- The documented RMM bootstrap path used `Update-BaselinerAgent.ps1` but the script always forced
+  `-SkipEnroll`, leaving a fresh host installed but unenrolled.
+- Internal docs claimed the build bundle contained `Update-BaselinerAgent.ps1`, but the bundle
+  generator did not stage it.
+- The new repair path was documented as shipped, but the release publisher did not include it and
+  its service-registration logic diverged from the installer.
+
+#### Reproduction
+
+Static review of the deployment scripts and handoff docs on `2026-03-30`:
+
+1. Read `docs/ops/agent-deployment-recipes.md`.
+2. Inspect `scripts/agent/Update-BaselinerAgent.ps1`.
+3. Inspect `agent/packaging/Build-Agent.ps1` and `scripts/agent/prepare-agent-release.sh`.
+4. Compare the repair script implementation with the installer's `sc.exe` handling.
+
+#### Evidence
+
+- `Update-BaselinerAgent.ps1` invoked `Install-BaselinerAgent.ps1 -SkipEnroll -StartNow`
+  unconditionally.
+- `Build-Agent.ps1 -Bundle` staged install/uninstall/readme only.
+- `prepare-agent-release.sh` copied only `Update-BaselinerAgent.ps1` to the published feed.
+- `Repair-BaselinerAgent.ps1` used direct `sc.exe` argument passing instead of the installer's
+  `cmd.exe` wrapper that works around PowerShell quoting issues.
+
+#### Impact
+
+- Fresh RMM bootstrap installs could not complete enrollment.
+- Operators following the docs could not find the documented scripts in the bundle/feed.
+- The repair path was at risk of failing on the default `C:\Program Files\Baseliner` install path.
+
+#### Root cause
+
+The deployment scripts and handoff docs evolved separately. Claude's documentation described the
+intended deployment shape, but the updater/bundler/publisher scripts were not brought into the same
+contract and the repair script duplicated logic instead of reusing the installer's proven pattern.
+
+#### Resolution
+
+- Extended `Update-BaselinerAgent.ps1` to accept enrollment inputs, detect whether bootstrap
+  enrollment is required, and fail fast instead of silently installing an unenrolled agent.
+- Added `Update-BaselinerAgent.ps1` and `Repair-BaselinerAgent.ps1` to the bundle output.
+- Published `Repair-BaselinerAgent.ps1` alongside the updater in the feed prep script.
+- Reworked `Repair-BaselinerAgent.ps1` to mirror installer service registration, service
+  environment, failure actions, and ACL hardening behavior.
+- Corrected the operator/internal docs and Claude handoff text to match the real contract.
+
+#### Verification
+
+- `agent\.venv\Scripts\python -m pytest agent/tests/test_packaging_scripts.py agent/tests/test_resource_transitions.py agent/tests/test_windows_resource_handlers.py`
+- Result: passing locally.
+
+---
 
 ### BUG-20260314-006
 
