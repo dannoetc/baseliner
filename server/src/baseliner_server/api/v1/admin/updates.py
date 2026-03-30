@@ -14,7 +14,8 @@ from baseliner_server.api.deps import (
     require_admin_scope,
 )
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
-from baseliner_server.db.models import AdminKey, AdminScope, DeviceUpdateOffer, UpdateApproval
+from baseliner_server.core.time import utcnow
+from baseliner_server.db.models import AdminKey, AdminScope, Device, DeviceUpdateOffer, UpdateApproval
 from baseliner_server.schemas.updates import (
     DeviceUpdateOfferRecord,
     UpdateActionRequest,
@@ -25,8 +26,13 @@ from baseliner_server.schemas.updates import (
     UpdatesSummaryResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.policy_cache import PolicyCacheKey, policy_snapshot_cache
+from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.updates import (
+    build_library_winget_lookup,
+    enrich_offer_record,
     enqueue_update_command,
+    extract_policy_winget_ids,
     list_update_history,
     normalize_scope,
     resolve_scope_device_ids,
@@ -57,7 +63,11 @@ def _approval_record(row: UpdateApproval) -> UpdateApprovalRecord:
     )
 
 
-def _offer_record(row: DeviceUpdateOffer) -> DeviceUpdateOfferRecord:
+def _offer_record(
+    row: DeviceUpdateOffer,
+    enrichment: dict | None = None,
+) -> DeviceUpdateOfferRecord:
+    extra = enrichment or {}
     return DeviceUpdateOfferRecord(
         id=str(row.id),
         tenant_id=str(row.tenant_id),
@@ -74,6 +84,11 @@ def _offer_record(row: DeviceUpdateOffer) -> DeviceUpdateOfferRecord:
         raw=row.raw or {},
         detected_at=row.detected_at,
         last_seen_at=row.last_seen_at,
+        freshness_state=extra.get("freshness_state"),
+        freshness_age_hours=extra.get("freshness_age_hours"),
+        ownership_state=extra.get("ownership_state"),
+        ownership_library_item_id=extra.get("ownership_library_item_id"),
+        ownership_library_item_name=extra.get("ownership_library_item_name"),
     )
 
 
@@ -172,7 +187,38 @@ def list_update_offers(
             )
         ).all()
     )
-    return [_offer_record(row) for row in rows]
+
+    now = utcnow()
+    library_lookup = build_library_winget_lookup(db, tenant_id=tenant.id)
+
+    # Resolve policy-managed winget ids only for device-scoped calls.
+    policy_winget_ids: dict | None = None
+    if device_id is not None:
+        device = db.get(Device, device_id)
+        if device is not None and device.tenant_id == tenant.id:
+            cache_key = PolicyCacheKey(
+                tenant_id=tenant.id,
+                device_id=device_id,
+                policy_invalidated_at=device.policy_invalidated_at,
+            )
+            snap = policy_snapshot_cache.get(cache_key)
+            if snap is None:
+                snap = compile_effective_policy(db, device)
+                policy_snapshot_cache.put(cache_key, snap)
+            policy_winget_ids = extract_policy_winget_ids(snap.policy)
+
+    return [
+        _offer_record(
+            row,
+            enrich_offer_record(
+                row,
+                now=now,
+                library_lookup=library_lookup,
+                policy_winget_ids=policy_winget_ids,
+            ),
+        )
+        for row in rows
+    ]
 
 
 def _trigger_update_action(

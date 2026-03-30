@@ -63,6 +63,118 @@ test('reports center command deck visual and interactive filters', async ({ page
     const url = new URL(route.request().url())
     const path = url.pathname
 
+    if (path.endsWith('/reports/summary')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          generated_at: now,
+          data_as_of: now,
+          freshness_state: 'fresh',
+          snapshot_source: 'live_fallback',
+          window_days: 30,
+          software_failures: {
+            total: 1,
+            items: [
+              {
+                resource_type: 'software.library_item',
+                resource_id: 'dropbox-1812',
+                failure_events: 7,
+                affected_devices: 4,
+                last_seen_at: now,
+                top_error: 'Installer timeout',
+              },
+            ],
+          },
+          drift_hotspots: {
+            total: 1,
+            items: [
+              {
+                resource_type: 'script.library_item',
+                resource_id: 'security-baseline',
+                drift_events: 9,
+                affected_devices: 5,
+                last_seen_at: now,
+              },
+            ],
+          },
+          endpoint_instability: {
+            total: 1,
+            items: [
+              {
+                device_id: 'dev-1',
+                hostname: 'DBCHK-LAPTOP-01',
+                failed_runs: 4,
+                drift_events: 5,
+                remediation_failures: 1,
+                instability_score: 87,
+                last_seen_at: now,
+              },
+            ],
+          },
+          inventory_coverage: {
+            managed_devices: 18,
+            stale_devices: 2,
+            external_device_assets: 3,
+            unmanaged_estimate: 5,
+            by_os: [
+              { key: 'Windows', count: 11 },
+              { key: 'macOS', count: 7 },
+            ],
+            by_agent_version: [
+              { key: '1.12.3', count: 15 },
+              { key: '1.11.9', count: 3 },
+            ],
+          },
+          endpoints_with_issues: {
+            total: 2,
+            items: [
+              {
+                device_id: 'dev-1',
+                hostname: 'DBCHK-LAPTOP-01',
+                failed_runs: 4,
+                drift_events: 5,
+                remediation_failures: 1,
+                issue_score: 91,
+                last_seen_at: now,
+              },
+              {
+                device_id: 'dev-2',
+                hostname: 'HQ-ENG-MACBOOK',
+                failed_runs: 2,
+                drift_events: 2,
+                remediation_failures: 0,
+                issue_score: 47,
+                last_seen_at: now,
+              },
+            ],
+          },
+          scorecard: null,
+          device_posture_trend: null,
+          waiver_aging: null,
+          latest_export: {
+            export_id: 'export-1',
+            baseline_pack_id: 'base-1',
+            status: 'completed',
+            include_exceptions: true,
+            requested_by: 'admin',
+            created_at: now,
+            completed_at: now,
+            download_url: '/api/v1/tenants/tenant-1/reports/compliance/exports/export-1/download',
+            content_type: 'application/zip',
+            file_size_bytes: 183240,
+            checksum_sha256: 'abc',
+            expires_at: '2026-03-01T01:15:00Z',
+            filters_json: {
+              report_slug: 'compliance-posture',
+              window_days: 30,
+              framework: 'CIS-Controls-v8',
+            },
+          },
+        }),
+      })
+    }
+
     if (path.endsWith('/reports/ops/software-failures')) {
       return route.fulfill({
         status: 200,
@@ -483,7 +595,7 @@ test('reports center command deck visual and interactive filters', async ({ page
     fullPage: true,
   })
 
-  await page.getByRole('button', { name: 'Software Failures' }).click()
+  await page.getByRole('button', { name: /Software Failures/i }).click()
   await expect(page.getByText('Software failure hotspots')).toBeVisible()
   await page.getByLabel('Search').fill('dropbox')
   await expect(page.getByText('dropbox-1812')).toBeVisible()
@@ -492,11 +604,15 @@ test('reports center command deck visual and interactive filters', async ({ page
     fullPage: true,
   })
 
-  await page.getByRole('button', { name: 'Exports' }).click()
+  await page.getByRole('button', { name: /Compliance Posture/i }).click()
+  await expect(page.getByText('Select a baseline pack to view compliance posture')).toBeVisible()
+
+  await page.getByRole('button', { name: /Exports/i }).click()
+  await expect(page.getByText('Select a baseline pack to create compliance exports')).toBeVisible()
   await expect(page.getByText('Compliance export artifacts')).toBeVisible()
-  await expect(page.getByText('No exports generated yet.')).toBeVisible()
   await page.getByLabel('Search').fill('')
   await expect(page.getByText('export-1')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create export' })).toBeDisabled()
   await page.screenshot({
     path: '../.artifacts/ui-audit/reports-center-exports.png',
     fullPage: true,

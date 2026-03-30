@@ -45,6 +45,12 @@ Expected:
 - `syncStatus` is `synced`
 - latest instance event shows release/sync reason
 
+UI rollout note:
+
+- Verify tenant UI changes in a fresh tab or incognito window when possible.
+- Already-open tenant tabs can keep the previous SPA shell and request old hashed `/assets/*` chunks until a full hard refresh is performed.
+- Restarting the edge nginx proxy does not clear an operator's in-browser SPA shell state.
+
 ## Single-tenant guidance
 
 ### Admin key bootstrap + rotation

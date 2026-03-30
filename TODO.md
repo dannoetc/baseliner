@@ -451,12 +451,70 @@ Backlog for deferred engineering follow-ups.
   - Acceptance:
     - Update install workflows expose deterministic reboot handling and operator rollback guidance.
 
+- [x] Harden the device-level update ownership and freshness UX
+  - Scope:
+    - replace the hard 8-row offer-table truncation with a deterministic overflow pattern (`Show more`, pagination, or equivalent)
+    - keep summary counts and visible offer rows aligned so stale/managed totals are inspectable from the same surface
+    - distinguish `ownership context unavailable` from true `ad hoc` when the UI cannot complete the ownership join
+    - make the Device Detail patch lane explicit about when ownership/freshness is degraded because a dependency query failed
+  - Progress:
+    - 2026-03-27: Device Detail `Updates` now shows an explicit `Show all` overflow control and uses `Resolving context` / `Context unavailable` instead of collapsing unresolved winget offers into `Ad hoc`.
+  - Acceptance:
+    - operators can inspect the full cached-offer set from Device Detail
+    - the page does not silently collapse unknown ownership into `ad hoc`
+    - freshness/ownership cues remain trustworthy under partial-query failure
+
+- [x] Move update ownership and freshness enrichment into the update APIs
+  - Scope:
+    - add API-level ownership/freshness fields to `GET /api/v1/admin/updates/offers`
+    - add stale-offer and stale-scan metrics to `GET /api/v1/admin/updates/summary`
+    - return owning Software Library item and policy references where they can be resolved safely
+    - keep UI rendering aligned to the server contract instead of duplicating join logic in React
+  - Progress:
+    - 2026-03-27: implemented and verified. `GET /api/v1/admin/updates/offers` now returns `freshness_state`, `freshness_age_hours`, `ownership_state`, `ownership_library_item_id`, `ownership_library_item_name`. `GET /api/v1/admin/updates/summary` returns `stale_offer_count`, `stale_device_count`, `aging_offer_count`. Device Detail consumes server fields as primary. `BUG-20260327-005` resolved.
+  - Acceptance:
+    - non-UI consumers of the update APIs receive the same ownership/freshness semantics as the tenant UI
+    - summary/reporting surfaces can reason about stale patch posture without re-implementing client joins
+    - Device Detail can render explicit fallback states rather than inventing ownership locally
+
+- [ ] Integrate application inventory with update ownership and explicit policy-managed state
+  - Scope:
+    - unify installed-software inventory, detected update offers, Software Library items, and policy assignments into an application-centric operator workflow
+    - add explicit ownership treatment such as `unmanaged`, `ad hoc updates`, `library managed`, and `managed by policy`
+    - link detected offers and installed applications back to the owning Software Library item and policy assignment when ownership exists
+    - surface managed/unmanaged application coverage so operators can see which important applications are only raw inventory versus actively governed
+    - make inventory context actionable in update flows instead of purely informational
+  - Progress:
+    - 2026-03-27: device detail `Updates` now shows per-offer freshness and ownership (`managed by policy`, `library managed`, `ad hoc`, `Windows Update`) for cached offers by joining effective policy, Software Library metadata, and update-scan results.
+    - 2026-03-27: device detail `Inventory` now applies the same application ownership vocabulary to installed-software rows by joining preflight inventory names against Software Library entries and policy-managed `winget.package` ids.
+    - 2026-03-27: device detail ownership states now drill directly into Software Library and, when safely derivable, into the owning policy resource/page.
+    - 2026-03-27: device detail `Updates` now includes the first app-centric workflow, joining installed state, cached update availability, ownership, and maintenance intent in one table.
+    - 2026-03-27: DB Check live validation and post-fix rollout verification passed on tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`.
+    - 2026-03-27: recent offers now render as `Fresh` with numeric age on live tenant data, and the `Applications` table is bounded by default with `Show all` / `Show fewer` controls on heavier devices.
+    - 2026-03-28: admin maintenance `Updates` now includes an `Applications needing attention` table that groups loaded `winget` offers by application, ownership, freshness, and next step, and the raw offer table now surfaces ownership/freshness too.
+    - 2026-03-28: route alignment review found that `/ops/operations` renders `OperationsPanel`, not `UpdatesPanel`; the same app-centric workflow now exists on `OperationsPanel` with dedicated regression coverage.
+    - 2026-03-28: live DB Check validation of `/ops/operations` showed the grouped workflow reading correctly with tenant data (`8 applications`, `7 library only`, `1 ad hoc`), but still requiring too much row-by-row reading to understand coverage.
+    - 2026-03-28: `OperationsPanel` now includes a fleet coverage summary alert and shorter ownership/next-step copy so operators can see the primary action path before scanning every row.
+    - 2026-03-28: DB Check rollout and live verification passed on `/ops/operations`; the page now states `Loaded applications still need policy assignment` for the current tenant mix (`7 library only`, `1 ad hoc`).
+    - 2026-03-30: `OperationsPanel` now surfaces onboarding suggestions for current `Ad hoc` applications, including why they should move into Software Library and a direct handoff into the library flow.
+    - 2026-03-30: DB Check rollout and live verification passed on `/ops/operations`; the onboarding block is visible on tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` with the expected `Open Software Library` handoff.
+    - 2026-03-30: `OperationsPanel` now includes stronger coverage metrics ahead of the grouped table, quantifying policy-managed share, library-backed share, and ad hoc exposure with percentages plus offer/device footprint.
+    - 2026-03-30: DB Check rollout and live verification passed for the coverage-metrics slice on `/ops/operations`; the current tenant read is `0% policy managed`, `100% library backed`, and `0% ad hoc exposure` across `7` grouped applications.
+    - Next approved execution order: improve suggestion priority rules beyond the current grouped-table heuristic.
+  - Acceptance:
+    - operators can tell at a glance whether an application is governed by Baseliner policy
+    - update offers and installed-software records link directly to ownership context when the application is managed
+    - unmanaged recurring update targets are visible as candidates for Software Library and policy onboarding
+
 - [ ] Add update-to-policy suggestions for managed WinGet applications
   - Scope:
     - when update offers are detected for WinGet-backed software, surface insights that recommend ongoing policy management instead of repeated ad hoc installs
     - if the software already exists in the software library, offer one-click policy/task-template creation from that library item
     - if the software is not in the library, create a suggested task to add and validate the library entry first
     - make the suggestion visible in UI where operators review update offers and insights
+  - Progress:
+    - 2026-03-30: first onboarding suggestions are now live on the routed operations surface, but they still use the current grouped-table heuristic rather than longer-lived recurrence/priority signals.
+    - 2026-03-30: stronger fleet coverage metrics are now in place on the same routed surface, so the next approved execution order is returning here for better suggestion priority rules.
   - Acceptance:
     - operators can convert an update offer into a managed software policy when a matching library item exists
     - operators get an explicit add-to-library/validate suggestion when no safe library match exists

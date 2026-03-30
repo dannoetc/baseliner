@@ -4,6 +4,7 @@ import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
 import {
   ActionIcon,
+  Anchor,
   Badge,
   Box,
   Button,
@@ -26,6 +27,7 @@ import {
 import { api } from '../lib/api'
 import {
   cancelDeviceCommand,
+  DeviceUpdateOfferRecord,
   enqueueDeviceCommand,
   getDeviceCommand,
   listUpdateOffers,
@@ -43,6 +45,7 @@ import CommandExecutionModal from './logs/CommandExecutionModal'
 import RunDetailDrawer from './RunDetailDrawer'
 import classes from './DeviceDetailPage.module.css'
 import workspaceClasses from '../styles/workspaceChrome.module.css'
+import type { SoftwareLibraryListItem } from '../lib/api'
 
 type DeviceAssignment = {
   assignment_id: string
@@ -64,6 +67,95 @@ type PolicyResultsSource = {
   runStatus: string | null
   items: DeviceLastRunItem[]
 }
+
+type UpdateOfferFreshnessState = 'fresh' | 'aging' | 'stale' | 'unknown'
+type UpdateOfferOwnershipState =
+  | 'managed_by_policy'
+  | 'library_managed'
+  | 'ad_hoc'
+  | 'windows_update'
+  | 'pending_context'
+  | 'context_unavailable'
+type UpdateOwnershipContextState = 'ready' | 'loading' | 'unavailable'
+
+type UpdateOfferFreshnessMeta = {
+  state: UpdateOfferFreshnessState
+  label: string
+  tone: 'olive' | 'yellow' | 'orange' | 'gray'
+  detail: string
+}
+
+type UpdateOfferOwnershipMeta = {
+  state: UpdateOfferOwnershipState
+  label: string
+  tone: 'olive' | 'teal' | 'gray' | 'blue' | 'yellow'
+  detail: string
+}
+
+type InstalledSoftwareItem = {
+  name?: string
+  version?: string
+  publisher?: string
+  install_date?: string
+}
+
+type SoftwareInventoryLookupItem = {
+  id: string
+  name: string
+  winget_id?: string | null
+  libraryHref?: string | null
+  policyHref?: string | null
+}
+
+type SoftwareInventoryLookup = {
+  byName: Map<string, SoftwareInventoryLookupItem>
+  policyManagedWingetIds: Set<string>
+}
+
+type EffectivePolicyResourceLink = {
+  policyId: string
+  policyName?: string | null
+  resourceId?: string | null
+}
+
+type EffectivePolicyResourceLookup = {
+  byWingetId: Map<string, EffectivePolicyResourceLink>
+  fallback: EffectivePolicyResourceLink | null
+}
+
+type OwnershipDrilldownLinks = {
+  libraryHref?: string | null
+  policyHref?: string | null
+}
+
+type ApplicationWorkflowRow = {
+  key: string
+  name: string
+  installedVersion: string | null
+  availableVersion: string | null
+  publisher: string | null
+  installDate: string | null
+  ownership: UpdateOfferOwnershipMeta
+  links: OwnershipDrilldownLinks
+  maintenanceLabel: string
+  maintenanceDetail: string
+  hasInventory: boolean
+  hasUpdateOffer: boolean
+}
+
+type SoftwareLibraryLookup = {
+  byWingetId: Map<string, SoftwareLibraryListItem>
+  byName: Map<string, SoftwareLibraryListItem>
+}
+
+type EnrichedUpdateOffer = {
+  offer: DeviceUpdateOfferRecord
+  freshness: UpdateOfferFreshnessMeta
+  ownership: UpdateOfferOwnershipMeta
+  links: OwnershipDrilldownLinks
+}
+
+const APPLICATION_WORKFLOW_ROW_LIMIT = 12
 
 type CommandRecord = {
   id: string
@@ -227,10 +319,14 @@ function durationLabel(start?: string | null, end?: string | null, durationMs?: 
 }
 
 function relativeTimeLabel(value?: string | null): string {
+  return relativeTimeLabelFrom(value)
+}
+
+function relativeTimeLabelFrom(value?: string | null, nowMs: number = Date.now()): string {
   if (!value) return '—'
   const ts = new Date(value).getTime()
   if (Number.isNaN(ts)) return '—'
-  const diff = Date.now() - ts
+  const diff = nowMs - ts
   if (diff < 0) return 'just now'
   const seconds = Math.floor(diff / 1000)
   if (seconds < 60) return `${seconds}s ago`
@@ -244,6 +340,606 @@ function relativeTimeLabel(value?: string | null): string {
   if (months < 12) return `${months}mo ago`
   const years = Math.floor(months / 12)
   return `${years}y ago`
+}
+
+function normalizeLookupValue(value?: string | null): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+}
+
+function formatTimestampLabel(value?: string | null): string {
+  if (!value) return 'Unknown'
+  const ts = new Date(value).getTime()
+  if (Number.isNaN(ts)) return 'Unknown'
+  return new Date(ts).toLocaleString()
+}
+
+export function classifyUpdateOfferFreshness(
+  detectedAt?: string | null,
+  nowMs: number = Date.now()
+): UpdateOfferFreshnessMeta {
+  if (!detectedAt) {
+    return {
+      state: 'unknown',
+      label: 'Unknown',
+      tone: 'gray',
+      detail: 'Detection time was not reported for this cached offer.',
+    }
+  }
+
+  const ts = new Date(detectedAt).getTime()
+  if (Number.isNaN(ts)) {
+    return {
+      state: 'unknown',
+      label: 'Unknown',
+      tone: 'gray',
+      detail: 'Detection time could not be parsed for this cached offer.',
+    }
+  }
+
+  const ageHours = Math.max(0, (nowMs - ts) / (1000 * 60 * 60))
+  const relativeLabel = relativeTimeLabelFrom(detectedAt, nowMs)
+  const absoluteLabel = formatTimestampLabel(detectedAt)
+
+  if (ageHours < 24) {
+    return {
+      state: 'fresh',
+      label: 'Fresh',
+      tone: 'olive',
+      detail: `Detected ${relativeLabel} (${absoluteLabel}).`,
+    }
+  }
+
+  if (ageHours < 72) {
+    return {
+      state: 'aging',
+      label: 'Aging',
+      tone: 'yellow',
+      detail: `Detected ${relativeLabel}. Run another scan if you need same-day confidence.`,
+    }
+  }
+
+  return {
+    state: 'stale',
+    label: 'Stale',
+    tone: 'orange',
+    detail: `Detected ${relativeLabel}. Cached data is older than 3 days.`,
+  }
+}
+
+export function extractPolicyManagedWingetPackageIds(document: unknown): Set<string> {
+  const packageIds = new Set<string>()
+  if (!document || typeof document !== 'object') return packageIds
+  const resources = Array.isArray((document as { resources?: unknown }).resources)
+    ? ((document as { resources: unknown[] }).resources ?? [])
+    : []
+
+  for (const resource of resources) {
+    if (!resource || typeof resource !== 'object') continue
+    const record = resource as Record<string, unknown>
+    const type = normalizeLookupValue(String(record.type ?? ''))
+    if (type !== 'winget.package') continue
+    for (const key of ['package_id', 'packageId', 'winget_id', 'wingetId', 'package']) {
+      const value = normalizeLookupValue(
+        typeof record[key] === 'string' ? (record[key] as string) : null
+      )
+      if (value) {
+        packageIds.add(value)
+        break
+      }
+    }
+  }
+
+  return packageIds
+}
+
+export function buildSoftwareLibraryLookup(items: SoftwareLibraryListItem[]): SoftwareLibraryLookup {
+  const byWingetId = new Map<string, SoftwareLibraryListItem>()
+  const byName = new Map<string, SoftwareLibraryListItem>()
+
+  for (const item of items) {
+    const hasWingetIdentity = Boolean(
+      normalizeLookupValue(item.winget_id) ||
+        normalizeLookupValue(item.source_type) === 'winget'
+    )
+    if (!hasWingetIdentity) continue
+
+    const wingetId = normalizeLookupValue(item.winget_id)
+    if (wingetId) byWingetId.set(wingetId, item)
+
+    const name = normalizeLookupValue(item.name)
+    if (name) byName.set(name, item)
+  }
+
+  return { byWingetId, byName }
+}
+
+export function buildSoftwareLibraryItemHref(item: Pick<SoftwareLibraryListItem, 'id' | 'scope'>): string {
+  const params = new URLSearchParams()
+  params.set('tab', 'software')
+  params.set('softwareId', item.id)
+  params.set('softwareScope', item.scope === 'global' ? 'global' : 'local')
+  return `/library?${params.toString()}`
+}
+
+export function buildPolicyResourceHref(link: EffectivePolicyResourceLink | null): string | null {
+  if (!link?.policyId) return null
+  const params = new URLSearchParams()
+  if (link.resourceId) params.set('resourceId', link.resourceId)
+  const query = params.toString()
+  return query ? `/policies/${link.policyId}?${query}` : `/policies/${link.policyId}`
+}
+
+export function buildEffectivePolicyResourceLookup(effectivePolicy: unknown): EffectivePolicyResourceLookup {
+  const byWingetId = new Map<string, EffectivePolicyResourceLink>()
+  if (!effectivePolicy || typeof effectivePolicy !== 'object') {
+    return { byWingetId, fallback: null }
+  }
+
+  const record = effectivePolicy as Record<string, unknown>
+  const compile = record.compile
+  const compileResources = Array.isArray((compile as { resources?: unknown })?.resources)
+    ? (((compile as { resources?: unknown[] }).resources) ?? [])
+    : []
+  const sources = Array.isArray((record as { sources?: unknown }).sources)
+    ? (((record as { sources?: unknown[] }).sources) ?? [])
+    : []
+
+  const fallbackSource =
+    sources
+      .map((source) => {
+        if (!source || typeof source !== 'object') return null
+        const entry = source as Record<string, unknown>
+        const policyId = typeof entry.policy_id === 'string' ? entry.policy_id.trim() : ''
+        if (!policyId) return null
+        return {
+          policyId,
+          policyName: typeof entry.policy_name === 'string' ? entry.policy_name : null,
+          resourceId: null,
+        } satisfies EffectivePolicyResourceLink
+      })
+      .find(Boolean) ?? null
+
+  for (const compileResource of compileResources) {
+    if (!compileResource || typeof compileResource !== 'object') continue
+    const entry = compileResource as Record<string, unknown>
+    const key = entry.key
+    const source = entry.source
+    const effectiveResource = entry.effective_resource
+
+    if (!key || typeof key !== 'object' || !source || typeof source !== 'object') continue
+    const keyRecord = key as Record<string, unknown>
+    if (normalizeLookupValue(String(keyRecord.type ?? '')) !== 'winget.package') continue
+
+    const wingetId = normalizeLookupValue(String(keyRecord.id ?? ''))
+    if (!wingetId) continue
+
+    const sourceRecord = source as Record<string, unknown>
+    const policyId = typeof sourceRecord.policy_id === 'string' ? sourceRecord.policy_id.trim() : ''
+    if (!policyId) continue
+
+    let resourceId: string | null = null
+    if (effectiveResource && typeof effectiveResource === 'object') {
+      const effectiveRecord = effectiveResource as Record<string, unknown>
+      if (typeof effectiveRecord.resource_id === 'string' && effectiveRecord.resource_id.trim()) {
+        resourceId = effectiveRecord.resource_id.trim()
+      }
+    }
+
+    byWingetId.set(wingetId, {
+      policyId,
+      policyName: typeof sourceRecord.policy_name === 'string' ? sourceRecord.policy_name : null,
+      resourceId,
+    })
+  }
+
+  return { byWingetId, fallback: fallbackSource }
+}
+
+function resolvePolicyResourceLink(
+  wingetId: string | null | undefined,
+  lookup: EffectivePolicyResourceLookup
+): EffectivePolicyResourceLink | null {
+  const normalized = normalizeLookupValue(wingetId)
+  if (normalized && lookup.byWingetId.has(normalized)) {
+    return lookup.byWingetId.get(normalized) ?? null
+  }
+  return lookup.fallback
+}
+
+function resolveOfferLibraryItem(
+  offer: DeviceUpdateOfferRecord,
+  byId: Map<string, SoftwareLibraryListItem>,
+  lookup: SoftwareLibraryLookup
+): SoftwareLibraryListItem | null {
+  if (offer.ownership_library_item_id && byId.has(offer.ownership_library_item_id)) {
+    return byId.get(offer.ownership_library_item_id) ?? null
+  }
+  const lookupKeys = [normalizeLookupValue(offer.update_key), normalizeLookupValue(offer.title)].filter(Boolean)
+  return (
+    lookupKeys
+      .map((key) => lookup.byWingetId.get(key) ?? lookup.byName.get(key) ?? null)
+      .find(Boolean) ?? null
+  )
+}
+
+export function resolveOfferOwnershipLinks(
+  offer: DeviceUpdateOfferRecord,
+  ownership: UpdateOfferOwnershipMeta,
+  byId: Map<string, SoftwareLibraryListItem>,
+  lookup: SoftwareLibraryLookup,
+  policyLookup: EffectivePolicyResourceLookup
+): OwnershipDrilldownLinks {
+  if (ownership.state !== 'managed_by_policy' && ownership.state !== 'library_managed') {
+    return {}
+  }
+
+  const libraryItem = resolveOfferLibraryItem(offer, byId, lookup)
+  const libraryHref = libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null
+
+  if (ownership.state !== 'managed_by_policy') {
+    return { libraryHref }
+  }
+
+  const policyLink = resolvePolicyResourceLink(
+    libraryItem?.winget_id ?? offer.update_key ?? offer.title,
+    policyLookup
+  )
+  return {
+    libraryHref,
+    policyHref: buildPolicyResourceHref(policyLink),
+  }
+}
+
+function resolveInstalledApplicationOwnership(
+  item: InstalledSoftwareItem,
+  lookup: SoftwareInventoryLookup | undefined,
+  contextState: UpdateOwnershipContextState,
+  policyLookup: EffectivePolicyResourceLookup
+): { ownership: UpdateOfferOwnershipMeta; links: OwnershipDrilldownLinks } {
+  const normalizedName = normalizeLookupValue(item.name)
+  const libraryItem = normalizedName && lookup ? lookup.byName.get(normalizedName) ?? null : null
+
+  if (libraryItem) {
+    const policyLink = resolvePolicyResourceLink(libraryItem.winget_id, policyLookup)
+    if (
+      libraryItem.winget_id &&
+      lookup?.policyManagedWingetIds.has(normalizeLookupValue(libraryItem.winget_id))
+    ) {
+      return {
+        ownership: {
+          state: 'managed_by_policy',
+          label: 'Managed by policy',
+          tone: 'olive',
+          detail: `${libraryItem.name} is already declared in the effective policy.`,
+        },
+        links: {
+          libraryHref: libraryItem.libraryHref,
+          policyHref: buildPolicyResourceHref(policyLink),
+        },
+      }
+    }
+
+    return {
+      ownership: {
+        state: 'library_managed',
+        label: 'Library managed',
+        tone: 'teal',
+        detail: `${libraryItem.name} exists in the Software Library, but is not assigned to this device policy.`,
+      },
+      links: {
+        libraryHref: libraryItem.libraryHref,
+      },
+    }
+  }
+
+  if (contextState === 'loading') {
+    return {
+      ownership: {
+        state: 'pending_context',
+        label: 'Resolving context',
+        tone: 'blue',
+        detail: 'Software Library ownership is still loading for this application.',
+      },
+      links: {},
+    }
+  }
+
+  if (contextState === 'unavailable') {
+    return {
+      ownership: {
+        state: 'context_unavailable',
+        label: 'Context unavailable',
+        tone: 'yellow',
+        detail: 'Software Library ownership could not be loaded, so this application cannot be confirmed as library-managed or ad hoc.',
+      },
+      links: {},
+    }
+  }
+
+  return {
+    ownership: {
+      state: 'ad_hoc',
+      label: 'Ad hoc',
+      tone: 'gray',
+      detail: 'This application is visible on the device, but Baseliner is not managing it yet.',
+    },
+    links: {},
+  }
+}
+
+function applicationMaintenanceCopy(
+  ownership: UpdateOfferOwnershipMeta,
+  hasUpdateOffer: boolean
+): { label: string; detail: string } {
+  if (ownership.state === 'managed_by_policy') {
+    return hasUpdateOffer
+      ? {
+          label: 'Policy-managed',
+          detail: 'Baseliner owns the application and a device-local update is currently available.',
+        }
+      : {
+          label: 'Policy-managed',
+          detail: 'Baseliner owns the application through policy.',
+        }
+  }
+
+  if (ownership.state === 'library_managed') {
+    return hasUpdateOffer
+      ? {
+          label: 'Library only',
+          detail: 'The application exists in Software Library, but this device is still relying on ad hoc patching.',
+        }
+      : {
+          label: 'Library only',
+          detail: 'The application exists in Software Library, but is not assigned to this device policy.',
+        }
+  }
+
+  if (ownership.state === 'pending_context' || ownership.state === 'context_unavailable') {
+    return {
+      label: ownership.label,
+      detail: ownership.detail,
+    }
+  }
+
+  return hasUpdateOffer
+    ? {
+        label: 'Ad hoc patching',
+        detail: 'The application shows up in device-local update offers, but Baseliner is not managing it as policy-backed software.',
+      }
+    : {
+        label: 'Observed only',
+        detail: 'The application is installed, but there is no matching managed ownership or cached update offer yet.',
+      }
+}
+
+export function buildApplicationWorkflowRows(args: {
+  inventoryItems: InstalledSoftwareItem[]
+  offers: EnrichedUpdateOffer[]
+  inventoryLookup: SoftwareInventoryLookup | undefined
+  inventoryContextState: UpdateOwnershipContextState
+  softwareLibraryLookup: SoftwareLibraryLookup
+  policyLookup: EffectivePolicyResourceLookup
+}): ApplicationWorkflowRow[] {
+  const rows = new Map<string, ApplicationWorkflowRow>()
+
+  for (const item of args.inventoryItems) {
+    const name = String(item.name ?? '').trim()
+    if (!name) continue
+    const { ownership, links } = resolveInstalledApplicationOwnership(
+      item,
+      args.inventoryLookup,
+      args.inventoryContextState,
+      args.policyLookup
+    )
+    const maintenance = applicationMaintenanceCopy(ownership, false)
+    const key =
+      links.libraryHref ||
+      `app:${normalizeLookupValue(name)}`
+    rows.set(key, {
+      key,
+      name,
+      installedVersion: item.version?.trim() || null,
+      availableVersion: null,
+      publisher: item.publisher?.trim() || null,
+      installDate: item.install_date?.trim() || null,
+      ownership,
+      links,
+      maintenanceLabel: maintenance.label,
+      maintenanceDetail: maintenance.detail,
+      hasInventory: true,
+      hasUpdateOffer: false,
+    })
+  }
+
+  for (const entry of args.offers) {
+    const { offer, ownership, links } = entry
+    if (offer.source !== 'winget') continue
+
+    const name = String(offer.title ?? '').trim() || String(offer.update_key ?? '').trim()
+    if (!name) continue
+
+    const key =
+      links.libraryHref ||
+      `app:${normalizeLookupValue(offer.update_key || offer.title)}`
+    const existing = rows.get(key)
+    const maintenance = applicationMaintenanceCopy(ownership, true)
+
+    rows.set(key, {
+      key,
+      name: existing?.name ?? name,
+      installedVersion: existing?.installedVersion ?? offer.current_version ?? null,
+      availableVersion: offer.available_version ?? null,
+      publisher: existing?.publisher ?? null,
+      installDate: existing?.installDate ?? null,
+      ownership,
+      links: {
+        libraryHref: links.libraryHref ?? existing?.links.libraryHref ?? null,
+        policyHref: links.policyHref ?? existing?.links.policyHref ?? null,
+      },
+      maintenanceLabel: maintenance.label,
+      maintenanceDetail: maintenance.detail,
+      hasInventory: existing?.hasInventory ?? false,
+      hasUpdateOffer: true,
+    })
+  }
+
+  return Array.from(rows.values()).sort((left, right) => {
+    if (left.hasUpdateOffer !== right.hasUpdateOffer) return left.hasUpdateOffer ? -1 : 1
+    const leftManaged = left.ownership.state === 'managed_by_policy' ? 0 : left.ownership.state === 'library_managed' ? 1 : 2
+    const rightManaged = right.ownership.state === 'managed_by_policy' ? 0 : right.ownership.state === 'library_managed' ? 1 : 2
+    if (leftManaged !== rightManaged) return leftManaged - rightManaged
+    return left.name.localeCompare(right.name)
+  })
+}
+
+export function hasApplicationWorkflowOverflow(
+  rows: ApplicationWorkflowRow[],
+  searchQuery: string,
+  limit: number = APPLICATION_WORKFLOW_ROW_LIMIT
+): boolean {
+  return searchQuery.trim().length === 0 && rows.length > limit
+}
+
+export function limitApplicationWorkflowRows(
+  rows: ApplicationWorkflowRow[],
+  searchQuery: string,
+  showAll: boolean,
+  limit: number = APPLICATION_WORKFLOW_ROW_LIMIT
+): ApplicationWorkflowRow[] {
+  if (showAll || searchQuery.trim().length > 0 || rows.length <= limit) return rows
+  return rows.slice(0, limit)
+}
+
+function softwareLibraryScopeLabel(item: SoftwareLibraryListItem): string {
+  if (item.scope === 'global') return 'global Software Library'
+  if (item.scope === 'local' || item.scope === 'tenant') return 'tenant Software Library'
+  return 'Software Library'
+}
+
+export function mapServerFreshnessToMeta(offer: DeviceUpdateOfferRecord): UpdateOfferFreshnessMeta | null {
+  if (!offer.freshness_state) return null
+  if (offer.freshness_age_hours == null) return null
+  const relativeLabel = relativeTimeLabelFrom(offer.detected_at)
+  const absoluteLabel = formatTimestampLabel(offer.detected_at)
+  if (offer.freshness_state === 'fresh') {
+    return { state: 'fresh', label: 'Fresh', tone: 'olive', detail: `Detected ${relativeLabel} (${absoluteLabel}).` }
+  }
+  if (offer.freshness_state === 'aging') {
+    return { state: 'aging', label: 'Aging', tone: 'yellow', detail: `Detected ${relativeLabel}. Run another scan if you need same-day confidence.` }
+  }
+  if (offer.freshness_state === 'stale') {
+    return { state: 'stale', label: 'Stale', tone: 'orange', detail: `Detected ${relativeLabel}. Cached data is older than 3 days.` }
+  }
+  return null
+}
+
+function mapServerOwnershipToMeta(offer: DeviceUpdateOfferRecord): UpdateOfferOwnershipMeta | null {
+  if (!offer.ownership_state) return null
+  if (offer.ownership_state === 'windows_update') {
+    return { state: 'windows_update', label: 'Windows Update', tone: 'blue', detail: 'Handled as an operating system update, not a Software Library application.' }
+  }
+  if (offer.ownership_state === 'managed_by_policy') {
+    return {
+      state: 'managed_by_policy',
+      label: 'Managed by policy',
+      tone: 'olive',
+      detail: offer.ownership_library_item_name
+        ? `${offer.ownership_library_item_name} is already declared in the effective policy.`
+        : 'This application is already declared in the effective policy.',
+    }
+  }
+  if (offer.ownership_state === 'library_managed') {
+    return {
+      state: 'library_managed',
+      label: 'Library managed',
+      tone: 'teal',
+      detail: offer.ownership_library_item_name
+        ? `${offer.ownership_library_item_name} exists in the Software Library, but is not assigned to this device policy.`
+        : 'Exists in the Software Library, but is not assigned to this device policy.',
+    }
+  }
+  if (offer.ownership_state === 'ad_hoc') {
+    return { state: 'ad_hoc', label: 'Ad hoc', tone: 'gray', detail: 'Detected as a raw update offer. Baseliner is not managing this application yet.' }
+  }
+  return null
+}
+
+export function resolveUpdateOfferOwnership(
+  offer: DeviceUpdateOfferRecord,
+  policyManagedWingetIds: Set<string>,
+  libraryLookup: SoftwareLibraryLookup,
+  contextState: UpdateOwnershipContextState = 'ready'
+): UpdateOfferOwnershipMeta {
+  if (offer.source !== 'winget') {
+    return {
+      state: 'windows_update',
+      label: 'Windows Update',
+      tone: 'blue',
+      detail: 'Handled as an operating system update, not a Software Library application.',
+    }
+  }
+
+  const lookupKeys = [normalizeLookupValue(offer.update_key), normalizeLookupValue(offer.title)].filter(
+    Boolean
+  )
+  const libraryItem =
+    lookupKeys
+      .map(
+        (key) =>
+          libraryLookup.byWingetId.get(key) ??
+          libraryLookup.byName.get(key) ??
+          null
+      )
+      .find(Boolean) ?? null
+
+  if (lookupKeys.some((key) => policyManagedWingetIds.has(key))) {
+    return {
+      state: 'managed_by_policy',
+      label: 'Managed by policy',
+      tone: 'olive',
+      detail: libraryItem
+        ? `${libraryItem.name} is already declared in the effective policy.`
+        : 'This application is already declared in the effective policy.',
+    }
+  }
+
+  if (contextState === 'loading') {
+    return {
+      state: 'pending_context',
+      label: 'Resolving context',
+      tone: 'blue',
+      detail: 'Software Library ownership is still loading for this offer.',
+    }
+  }
+
+  if (contextState === 'unavailable') {
+    return {
+      state: 'context_unavailable',
+      label: 'Context unavailable',
+      tone: 'yellow',
+      detail: 'Software Library ownership could not be loaded, so this offer cannot be confirmed as library-managed or ad hoc.',
+    }
+  }
+
+  if (libraryItem) {
+    return {
+      state: 'library_managed',
+      label: 'Library managed',
+      tone: 'teal',
+      detail: `${libraryItem.name} exists in the ${softwareLibraryScopeLabel(libraryItem)}, but it is not assigned to this device policy.`,
+    }
+  }
+
+  return {
+    state: 'ad_hoc',
+    label: 'Ad hoc',
+    tone: 'gray',
+    detail: 'Detected as a raw update offer. Baseliner is not managing this application yet.',
+  }
 }
 
 function titleCaseTokens(value: string): string {
@@ -421,6 +1117,9 @@ export default function DeviceDetailPage() {
   const [updateUseQuality, setUpdateUseQuality] = useState(true)
   const [updateRebootPolicy, setUpdateRebootPolicy] = useState<'defer' | 'allow'>('defer')
   const [updateReason, setUpdateReason] = useState('')
+  const [applicationSearch, setApplicationSearch] = useState('')
+  const [showAllUpdateOffers, setShowAllUpdateOffers] = useState(false)
+  const [showAllApplications, setShowAllApplications] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'all' | 'runs' | 'commands'>(
     initialQueryState.historyFilter
   )
@@ -464,6 +1163,10 @@ export default function DeviceDetailPage() {
     }
   }, [activeTab, historyFilter, selectedRunId, selectedCommandId, location.search, setSearchParams])
 
+  useEffect(() => {
+    setShowAllUpdateOffers(false)
+  }, [deviceId])
+
   const debugQuery = useQuery({
     queryKey: ['deviceDebug', deviceId],
     enabled: !!deviceId,
@@ -498,6 +1201,12 @@ export default function DeviceDetailPage() {
     enabled: !!tenantId && !!deviceId,
     queryFn: () => listUpdateOffers(tenantId!, { device_id: deviceId!, limit: 20 }),
     refetchInterval: activeTab === 'overview' || activeTab === 'updates' || activeTab === 'inventory' ? 10_000 : false,
+  })
+  const softwareLibraryQuery = useQuery({
+    queryKey: ['software-library-v2', 'device-detail', tenantId],
+    enabled: !!tenantId,
+    queryFn: () => api.listSoftwareLibraryV2({ scope: 'all', limit: 500, include_inactive: false }),
+    staleTime: 60_000,
   })
 
   const latestPreflightCommand = useMemo(() => {
@@ -657,6 +1366,10 @@ export default function DeviceDetailPage() {
       wingetAvailable: Boolean(preflightData.winget?.available),
     }
   }, [preflightData])
+  const inventorySoftwareItems = useMemo<InstalledSoftwareItem[]>(() => {
+    const software = (preflightData.installed_software ?? {}) as Record<string, unknown>
+    return Array.isArray(software.items) ? (software.items as InstalledSoftwareItem[]) : []
+  }, [preflightData])
 
   const inventoryNotes = useMemo(() => {
     if (!latestPreflightCommand) {
@@ -673,7 +1386,92 @@ export default function DeviceDetailPage() {
   }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
   const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
   const allUpdateOffers = updateOffersQuery.data ?? []
-  const updateOffers = allUpdateOffers.slice(0, 8)
+  const hasWingetOffers = allUpdateOffers.some((offer) => offer.source === 'winget')
+  const updateOwnershipContextState: UpdateOwnershipContextState = !hasWingetOffers
+    ? 'ready'
+    : softwareLibraryQuery.isError
+      ? 'unavailable'
+      : softwareLibraryQuery.isLoading
+        ? 'loading'
+        : 'ready'
+  const policyManagedWingetIds = useMemo(
+    () => extractPolicyManagedWingetPackageIds(data?.effective_policy?.document),
+    [data?.effective_policy?.document]
+  )
+  const softwareLibraryLookup = useMemo(
+    () => buildSoftwareLibraryLookup(softwareLibraryQuery.data?.items ?? []),
+    [softwareLibraryQuery.data?.items]
+  )
+  const softwareLibraryById = useMemo(
+    () => new Map((softwareLibraryQuery.data?.items ?? []).map((item) => [item.id, item])),
+    [softwareLibraryQuery.data?.items]
+  )
+  const effectivePolicyResourceLookup = useMemo(
+    () => buildEffectivePolicyResourceLookup(data?.effective_policy),
+    [data?.effective_policy]
+  )
+  const inventorySoftwareLookup = useMemo<SoftwareInventoryLookup | undefined>(() => {
+    if (!softwareLibraryQuery.data) return undefined
+    const byName = new Map(
+      Array.from(softwareLibraryLookup.byName.entries()).map(([key, item]) => [
+        key,
+        {
+          id: item.id,
+          name: item.name,
+          winget_id: item.winget_id,
+          libraryHref: buildSoftwareLibraryItemHref(item),
+          policyHref: buildPolicyResourceHref(
+            resolvePolicyResourceLink(item.winget_id, effectivePolicyResourceLookup)
+          ),
+        },
+      ])
+    )
+    return {
+      byName,
+      policyManagedWingetIds,
+    }
+  }, [effectivePolicyResourceLookup, policyManagedWingetIds, softwareLibraryLookup.byName, softwareLibraryQuery.data])
+  const enrichedUpdateOffers = useMemo<EnrichedUpdateOffer[]>(
+    () =>
+      allUpdateOffers.map((offer) => {
+        const freshness =
+          mapServerFreshnessToMeta(offer) ??
+          classifyUpdateOfferFreshness(offer.detected_at)
+        const ownership =
+          mapServerOwnershipToMeta(offer) ??
+          resolveUpdateOfferOwnership(
+            offer,
+            policyManagedWingetIds,
+            softwareLibraryLookup,
+            updateOwnershipContextState
+          )
+        return {
+          offer,
+          freshness,
+          ownership,
+          links: resolveOfferOwnershipLinks(
+            offer,
+            ownership,
+            softwareLibraryById,
+            softwareLibraryLookup,
+            effectivePolicyResourceLookup
+          ),
+        }
+      }),
+    [
+      allUpdateOffers,
+      effectivePolicyResourceLookup,
+      policyManagedWingetIds,
+      softwareLibraryById,
+      softwareLibraryLookup,
+      updateOwnershipContextState,
+    ]
+  )
+  const hasUpdateOfferOverflow = enrichedUpdateOffers.length > 8
+  const updateOffers =
+    showAllUpdateOffers || !hasUpdateOfferOverflow
+      ? enrichedUpdateOffers
+      : enrichedUpdateOffers.slice(0, 8)
   const recentUpdateCommands = commands.filter(isUpdateHistoryCommand).slice(0, 5)
   const latestUpdateCommand = recentUpdateCommands[0] ?? null
   const updateOfferBreakdown = useMemo(() => {
@@ -686,6 +1484,100 @@ export default function DeviceDetailPage() {
       },
       { winget: 0, windowsUpdate: 0, reboot: 0 }
     )
+  }, [allUpdateOffers])
+  const applicationWorkflowRows = useMemo(
+    () =>
+      buildApplicationWorkflowRows({
+        inventoryItems: inventorySoftwareItems,
+        offers: enrichedUpdateOffers,
+        inventoryLookup: inventorySoftwareLookup,
+        inventoryContextState: updateOwnershipContextState,
+        softwareLibraryLookup,
+        policyLookup: effectivePolicyResourceLookup,
+      }),
+    [
+      effectivePolicyResourceLookup,
+      enrichedUpdateOffers,
+      inventorySoftwareItems,
+      inventorySoftwareLookup,
+      softwareLibraryLookup,
+      updateOwnershipContextState,
+    ]
+  )
+  const filteredApplicationWorkflowRows = useMemo(() => {
+    const query = applicationSearch.trim().toLowerCase()
+    if (!query) return applicationWorkflowRows
+    return applicationWorkflowRows.filter((row) => {
+      return (
+        row.name.toLowerCase().includes(query) ||
+        (row.publisher || '').toLowerCase().includes(query) ||
+        row.ownership.label.toLowerCase().includes(query) ||
+        row.maintenanceLabel.toLowerCase().includes(query)
+      )
+    })
+  }, [applicationSearch, applicationWorkflowRows])
+  const hasApplicationOverflow = hasApplicationWorkflowOverflow(
+    filteredApplicationWorkflowRows,
+    applicationSearch
+  )
+  const visibleApplicationWorkflowRows = useMemo(
+    () =>
+      limitApplicationWorkflowRows(
+        filteredApplicationWorkflowRows,
+        applicationSearch,
+        showAllApplications
+      ),
+    [applicationSearch, filteredApplicationWorkflowRows, showAllApplications]
+  )
+  const applicationWorkflowSummary = useMemo(() => {
+    return applicationWorkflowRows.reduce(
+      (acc, row) => {
+        acc.total += 1
+        if (row.hasUpdateOffer) acc.updatesAvailable += 1
+        if (row.ownership.state === 'managed_by_policy') acc.managedByPolicy += 1
+        else if (row.ownership.state === 'library_managed') acc.libraryManaged += 1
+        else if (row.ownership.state === 'ad_hoc') acc.adHoc += 1
+        return acc
+      },
+      { total: 0, updatesAvailable: 0, managedByPolicy: 0, libraryManaged: 0, adHoc: 0 }
+    )
+  }, [applicationWorkflowRows])
+  const updateOwnershipBreakdown = useMemo(() => {
+    return enrichedUpdateOffers.reduce(
+      (acc, item) => {
+        if (item.ownership.state === 'managed_by_policy') acc.managedByPolicy += 1
+        else if (item.ownership.state === 'library_managed') acc.libraryManaged += 1
+        else if (item.ownership.state === 'ad_hoc') acc.adHoc += 1
+        else if (item.ownership.state === 'pending_context') acc.pendingContext += 1
+        else if (item.ownership.state === 'context_unavailable') acc.contextUnavailable += 1
+        else acc.windowsUpdate += 1
+        if (item.freshness.state === 'stale') acc.stale += 1
+        return acc
+      },
+      {
+        managedByPolicy: 0,
+        libraryManaged: 0,
+        adHoc: 0,
+        pendingContext: 0,
+        contextUnavailable: 0,
+        windowsUpdate: 0,
+        stale: 0,
+      }
+    )
+  }, [enrichedUpdateOffers])
+  const newestOfferDetectedAt = useMemo(() => {
+    const timestamps = allUpdateOffers
+      .map((offer) => new Date(offer.detected_at).getTime())
+      .filter((value) => !Number.isNaN(value))
+    if (timestamps.length === 0) return null
+    return new Date(Math.max(...timestamps)).toISOString()
+  }, [allUpdateOffers])
+  const oldestOfferDetectedAt = useMemo(() => {
+    const timestamps = allUpdateOffers
+      .map((offer) => new Date(offer.detected_at).getTime())
+      .filter((value) => !Number.isNaN(value))
+    if (timestamps.length === 0) return null
+    return new Date(Math.min(...timestamps)).toISOString()
   }, [allUpdateOffers])
   const updateStatusSummary = useMemo(() => {
     if (!latestUpdateCommand && allUpdateOffers.length === 0) {
@@ -715,7 +1607,9 @@ export default function DeviceDetailPage() {
       return {
         label: `${allUpdateOffers.length} pending`,
         hint:
-          updateOfferBreakdown.reboot > 0
+          updateOwnershipBreakdown.stale > 0
+            ? `${updateOwnershipBreakdown.stale} cached offer(s) are older than 3 days. Run another scan before acting.`
+            : updateOfferBreakdown.reboot > 0
             ? `${updateOfferBreakdown.reboot} update(s) may require reboot.`
             : 'Cached offers are ready for review.',
         tone: 'yellow' as const,
@@ -728,7 +1622,7 @@ export default function DeviceDetailPage() {
         'The latest scan did not leave pending offers.',
       tone: 'olive' as const,
     }
-  }, [allUpdateOffers.length, latestUpdateCommand, updateOfferBreakdown.reboot])
+  }, [allUpdateOffers.length, latestUpdateCommand, updateOfferBreakdown.reboot, updateOwnershipBreakdown.stale])
   const lastRunSummary = (data?.last_run?.summary ?? null) as Record<string, unknown> | null
   const latestValidationMode =
     runSummaryString(lastRunSummary, 'validation_mode', 'validationMode') ?? 'full'
@@ -1597,32 +2491,53 @@ export default function DeviceDetailPage() {
                   </Button>
                 </Group>
 
-                {updateActionDisabled ? (
-                  <Text size="xs" c="dimmed" mt="sm">
-                    Select at least one source and one Windows Update classification.
-                  </Text>
-                ) : null}
-              </Card>
+              {updateActionDisabled ? (
+                <Text size="xs" c="dimmed" mt="sm">
+                  Select at least one source and one Windows Update classification.
+                </Text>
+              ) : null}
+            </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
                   <Stack gap={2}>
                     <Text className={classes.sectionTitle}>Detected offers</Text>
                     <Text size="xs" c="dimmed">
-                      Cached offers for this endpoint from local update sources.
+                      Cached offers found on this device. Ownership shows whether Baseliner already governs the application.
                     </Text>
+                    {updateOwnershipContextState === 'loading' ? (
+                      <Text size="xs" c="dimmed" className={classes.updateContextNote}>
+                        Resolving Software Library ownership for winget offers.
+                      </Text>
+                    ) : null}
+                    {updateOwnershipContextState === 'unavailable' ? (
+                      <Text size="xs" c="orange.7" className={classes.updateContextNote}>
+                        Software Library ownership is unavailable right now. Unresolved winget offers are shown as context unavailable instead of ad hoc.
+                      </Text>
+                    ) : null}
                   </Stack>
-                  <Badge variant="light" color="gray">
-                    {allUpdateOffers.length} total
-                  </Badge>
+                  <Stack gap={4} align="flex-end">
+                    <Badge variant="light" color="gray">
+                      {allUpdateOffers.length} total
+                    </Badge>
+                    {allUpdateOffers.length > updateOffers.length ? (
+                      <Text size="xs" c="dimmed">
+                        Showing {updateOffers.length} of {allUpdateOffers.length}
+                      </Text>
+                    ) : allUpdateOffers.length > 0 ? (
+                      <Text size="xs" c="dimmed">
+                        Showing all {updateOffers.length}
+                      </Text>
+                    ) : null}
+                  </Stack>
                 </Group>
                 <Table verticalSpacing="sm" highlightOnHover>
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>Source</Table.Th>
-                      <Table.Th>Title</Table.Th>
-                      <Table.Th>Available</Table.Th>
-                      <Table.Th>Classification</Table.Th>
+                      <Table.Th>Offer</Table.Th>
+                      <Table.Th>Ownership</Table.Th>
+                      <Table.Th>Freshness</Table.Th>
                       <Table.Th style={{ textAlign: 'right' }}>Reboot</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
@@ -1636,7 +2551,7 @@ export default function DeviceDetailPage() {
                         </Table.Td>
                       </Table.Tr>
                     ) : (
-                      updateOffers.map((offer) => (
+                      updateOffers.map(({ offer, freshness, ownership, links }) => (
                         <Table.Tr key={offer.id}>
                           <Table.Td>
                             <Badge
@@ -1648,12 +2563,52 @@ export default function DeviceDetailPage() {
                           </Table.Td>
                           <Table.Td>
                             <Text fw={700}>{offer.title}</Text>
-                            <Text size="xs" c="dimmed">
-                              {offer.current_version ? `Current ${offer.current_version}` : 'Current version unknown'}
+                            <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                              {offer.current_version && offer.available_version
+                                ? `${offer.current_version} -> ${offer.available_version}`
+                                : offer.current_version
+                                  ? `Current ${offer.current_version}`
+                                  : offer.available_version
+                                    ? `Available ${offer.available_version}`
+                                    : 'Version data not reported'}
+                              {offer.classification ? ` • ${offer.classification}` : ''}
+                              {offer.kb_ids.length > 0 ? ` • ${offer.kb_ids.join(', ')}` : ''}
                             </Text>
                           </Table.Td>
-                          <Table.Td>{offer.available_version || '—'}</Table.Td>
-                          <Table.Td>{offer.classification || 'software'}</Table.Td>
+                          <Table.Td>
+                            <Stack gap={4} align="flex-start">
+                              <Badge variant="light" color={ownership.tone}>
+                                {ownership.label}
+                              </Badge>
+                              <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                                {ownership.detail}
+                              </Text>
+                              {links.libraryHref || links.policyHref ? (
+                                <Group gap="xs">
+                                  {links.libraryHref ? (
+                                    <Anchor size="xs" component={Link} to={links.libraryHref}>
+                                      Library item
+                                    </Anchor>
+                                  ) : null}
+                                  {links.policyHref ? (
+                                    <Anchor size="xs" component={Link} to={links.policyHref}>
+                                      Policy
+                                    </Anchor>
+                                  ) : null}
+                                </Group>
+                              ) : null}
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Stack gap={4} align="flex-start">
+                              <Badge variant="light" color={freshness.tone}>
+                                {freshness.label}
+                              </Badge>
+                              <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                                {freshness.detail}
+                              </Text>
+                            </Stack>
+                          </Table.Td>
                           <Table.Td style={{ textAlign: 'right' }}>
                             <Badge variant="light" color={offer.reboot_required ? 'orange' : 'gray'}>
                               {offer.reboot_required ? 'Required' : 'No'}
@@ -1664,6 +2619,22 @@ export default function DeviceDetailPage() {
                     )}
                   </Table.Tbody>
                 </Table>
+                {hasUpdateOfferOverflow ? (
+                  <Group justify="space-between" align="center" mt="sm">
+                    <Text size="xs" c="dimmed">
+                      {showAllUpdateOffers
+                        ? `Showing all ${updateOffers.length} cached offers.`
+                        : `Showing the first ${updateOffers.length} offers. Expand to inspect the full cached set.`}
+                    </Text>
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      onClick={() => setShowAllUpdateOffers((current) => !current)}
+                    >
+                      {showAllUpdateOffers ? 'Show fewer' : `Show all ${allUpdateOffers.length}`}
+                    </Button>
+                  </Group>
+                ) : null}
               </Card>
             </Stack>
 
@@ -1678,21 +2649,42 @@ export default function DeviceDetailPage() {
                     <Text className={classes.patchBandValue}>{updateStatusSummary.label}</Text>
                   </div>
                   <div>
-                    <Text className={classes.patchBandLabel}>winget</Text>
-                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.winget}</Text>
+                    <Text className={classes.patchBandLabel}>Policy managed</Text>
+                    <Text className={classes.patchBandValue}>{updateOwnershipBreakdown.managedByPolicy}</Text>
                   </div>
                   <div>
-                    <Text className={classes.patchBandLabel}>Windows</Text>
-                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.windowsUpdate}</Text>
+                    <Text className={classes.patchBandLabel}>Library only</Text>
+                    <Text className={classes.patchBandValue}>{updateOwnershipBreakdown.libraryManaged}</Text>
                   </div>
                   <div>
-                    <Text className={classes.patchBandLabel}>Reboot</Text>
-                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.reboot}</Text>
+                    <Text className={classes.patchBandLabel}>Stale offers</Text>
+                    <Text className={classes.patchBandValue}>{updateOwnershipBreakdown.stale}</Text>
                   </div>
                 </div>
                 <Text size="sm" className={classes.patchNarrative}>
                   {updateStatusSummary.hint}
                 </Text>
+                <Stack gap={4} mt="sm">
+                  {updateOwnershipBreakdown.contextUnavailable > 0 ? (
+                    <Text size="xs" c="orange.7">
+                      Ownership context unavailable for {updateOwnershipBreakdown.contextUnavailable} winget offer(s).
+                    </Text>
+                  ) : updateOwnershipBreakdown.pendingContext > 0 ? (
+                    <Text size="xs" c="dimmed">
+                      Resolving ownership for {updateOwnershipBreakdown.pendingContext} winget offer(s).
+                    </Text>
+                  ) : null}
+                  <Text size="xs" c="dimmed">
+                    {newestOfferDetectedAt
+                      ? `Newest cached offer ${relativeTimeLabel(newestOfferDetectedAt)}`
+                      : 'No cached offer age yet.'}
+                  </Text>
+                  {oldestOfferDetectedAt ? (
+                    <Text size="xs" c="dimmed">
+                      Oldest cached offer {relativeTimeLabel(oldestOfferDetectedAt)} ({formatTimestampLabel(oldestOfferDetectedAt)})
+                    </Text>
+                  ) : null}
+                </Stack>
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
@@ -1743,10 +2735,10 @@ export default function DeviceDetailPage() {
                 </Text>
                 <Stack gap={6}>
                   <Text size="sm" c="dimmed">
-                    Use scans here for device-specific intervention. Tenant defaults and schedules still live under Ops.
+                    Use this tab for device-specific intervention. Tenant-wide defaults and schedules still live under Ops.
                   </Text>
                   <Text size="sm" c="dimmed">
-                    Refresh inventory before installs if the endpoint has been idle and you need fresh Windows Update context.
+                    Re-scan before installing when stale offers are present or the endpoint has been idle.
                   </Text>
                 </Stack>
               </Card>
@@ -1755,48 +2747,198 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="inventory" pt="md">
-          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
-            <Group justify="space-between" mb="sm">
-              <Text className={classes.sectionTitle}>Inventory</Text>
-              <Button
-                size="xs"
-                onClick={() =>
-                  queueCommand('Refresh inventory', {
-                    type: 'one_off',
-                    priority: 20,
-                    payload: { op: 'preflight_summary', source: 'device_detail.manual' },
-                  })
-                }
-                loading={actionLoading === 'Refresh inventory'}
-              >
-                Refresh inventory
-              </Button>
-            </Group>
-
-            {!latestPreflightCommand ? (
-              <Text c="dimmed" fz={13}>
-                No inventory snapshot yet. Run "Refresh inventory" to collect preflight data.
-              </Text>
-            ) : latestPreflightDetailQuery.isLoading ? (
-              <Group gap="xs">
-                <Loader size="xs" />
-                <Text c="dimmed" fz={13}>
-                  Loading inventory snapshot…
-                </Text>
+          <Stack gap="lg">
+            <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
+              <Group justify="space-between" mb="sm" align="flex-start">
+                <Stack gap={2}>
+                  <Text className={classes.sectionTitle}>Applications</Text>
+                  <Text size="xs" c="dimmed">
+                    Installed state, pending updates, ownership, and maintenance intent in one place.
+                  </Text>
+                </Stack>
+                <Group gap="xs">
+                  <Badge variant="light" color="gray">
+                    {applicationWorkflowSummary.total} apps
+                  </Badge>
+                  <Badge variant="light" color="yellow">
+                    {applicationWorkflowSummary.updatesAvailable} with updates
+                  </Badge>
+                  <Badge variant="light" color="olive">
+                    {applicationWorkflowSummary.managedByPolicy} managed
+                  </Badge>
+                </Group>
               </Group>
-            ) : preflightParsed.parsed ? (
-              <PreflightReportViewer data={preflightParsed.parsed as any} rawJson={preflightParsed.rawJson} />
-            ) : (
-              <Stack gap="xs">
+              <TextInput
+                placeholder="Filter applications by name, publisher, ownership, or maintenance..."
+                value={applicationSearch}
+                onChange={(event) => {
+                  setApplicationSearch(event.currentTarget.value)
+                  setShowAllApplications(false)
+                }}
+                size="xs"
+                mb="sm"
+              />
+              {hasApplicationOverflow ? (
+                <Text size="xs" c="dimmed" mb="sm">
+                  Showing the first {visibleApplicationWorkflowRows.length} of {filteredApplicationWorkflowRows.length} applications. Use search or expand the full list if you need the rest.
+                </Text>
+              ) : null}
+              <Table verticalSpacing="sm" highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Application</Table.Th>
+                    <Table.Th>Update state</Table.Th>
+                    <Table.Th>Ownership</Table.Th>
+                    <Table.Th>Maintenance</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {visibleApplicationWorkflowRows.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={4}>
+                        <Text size="sm" c="dimmed">
+                          {applicationWorkflowRows.length === 0
+                            ? 'No application data yet. Refresh inventory and run an update scan to populate this view.'
+                            : 'No applications match the current filter.'}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ) : (
+                    visibleApplicationWorkflowRows.map((row) => (
+                      <Table.Tr key={row.key}>
+                        <Table.Td>
+                          <Stack gap={4} align="flex-start">
+                            <Text fw={700}>{row.name}</Text>
+                            <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                              {row.installedVersion ? `Installed ${row.installedVersion}` : 'Installed version unknown'}
+                              {row.availableVersion ? ` -> ${row.availableVersion}` : ''}
+                              {row.publisher ? ` • ${row.publisher}` : ''}
+                              {row.installDate ? ` • installed ${row.installDate}` : ''}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Stack gap={4} align="flex-start">
+                            <Badge variant="light" color={row.hasUpdateOffer ? 'yellow' : 'gray'}>
+                              {row.hasUpdateOffer ? 'Update available' : 'No cached update'}
+                            </Badge>
+                            <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                              {row.hasInventory
+                                ? 'Installed state comes from the latest inventory snapshot.'
+                                : 'This row is derived from cached update offers only.'}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Stack gap={4} align="flex-start">
+                            <Badge variant="light" color={row.ownership.tone}>
+                              {row.ownership.label}
+                            </Badge>
+                            <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                              {row.ownership.detail}
+                            </Text>
+                            {row.links.libraryHref || row.links.policyHref ? (
+                              <Group gap="xs">
+                                {row.links.libraryHref ? (
+                                  <Anchor size="xs" component={Link} to={row.links.libraryHref}>
+                                    Library item
+                                  </Anchor>
+                                ) : null}
+                                {row.links.policyHref ? (
+                                  <Anchor size="xs" component={Link} to={row.links.policyHref}>
+                                    Policy
+                                  </Anchor>
+                                ) : null}
+                              </Group>
+                            ) : null}
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Stack gap={4} align="flex-start">
+                            <Text fw={600} size="sm">
+                              {row.maintenanceLabel}
+                            </Text>
+                            <Text size="xs" c="dimmed" className={classes.offerMetaText}>
+                              {row.maintenanceDetail}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))
+                  )}
+                </Table.Tbody>
+              </Table>
+              {hasApplicationOverflow ? (
+                <Group justify="space-between" align="center" mt="sm">
+                  <Text size="xs" c="dimmed">
+                    {showAllApplications
+                      ? `Showing all ${visibleApplicationWorkflowRows.length} application rows.`
+                      : `Showing the first ${visibleApplicationWorkflowRows.length} application rows. Expand to inspect the full inventory.`}
+                  </Text>
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    onClick={() => setShowAllApplications((current) => !current)}
+                  >
+                    {showAllApplications
+                      ? 'Show fewer'
+                      : `Show all ${filteredApplicationWorkflowRows.length}`}
+                  </Button>
+                </Group>
+              ) : null}
+            </Card>
+
+            <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
+              <Group justify="space-between" mb="sm">
+                <Stack gap={2}>
+                  <Text className={classes.sectionTitle}>Diagnostics</Text>
+                  <Text size="xs" c="dimmed">
+                    Raw preflight snapshot — software list, network adapters, winget readiness.
+                  </Text>
+                </Stack>
+                <Button
+                  size="xs"
+                  onClick={() =>
+                    queueCommand('Refresh inventory', {
+                      type: 'one_off',
+                      priority: 20,
+                      payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                    })
+                  }
+                  loading={actionLoading === 'Refresh inventory'}
+                >
+                  Refresh
+                </Button>
+              </Group>
+
+              {!latestPreflightCommand ? (
                 <Text c="dimmed" fz={13}>
-                  Inventory command exists but has no parseable JSON payload.
+                  No snapshot yet. Run "Refresh" to collect preflight data.
                 </Text>
-                <Text fz={12} c="dimmed">
-                  Command: {latestPreflightCommand.id}
-                </Text>
-              </Stack>
-            )}
-          </Card>
+              ) : latestPreflightDetailQuery.isLoading ? (
+                <Group gap="xs">
+                  <Loader size="xs" />
+                  <Text c="dimmed" fz={13}>
+                    Loading snapshot…
+                  </Text>
+                </Group>
+              ) : preflightParsed.parsed ? (
+                <PreflightReportViewer
+                  data={preflightParsed.parsed as any}
+                  rawJson={preflightParsed.rawJson}
+                />
+              ) : (
+                <Stack gap="xs">
+                  <Text c="dimmed" fz={13}>
+                    Snapshot command exists but has no parseable JSON payload.
+                  </Text>
+                  <Text fz={12} c="dimmed">
+                    Command: {latestPreflightCommand.id}
+                  </Text>
+                </Stack>
+              )}
+            </Card>
+          </Stack>
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">

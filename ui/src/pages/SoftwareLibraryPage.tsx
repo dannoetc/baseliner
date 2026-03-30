@@ -20,7 +20,7 @@ import {
 } from '@mantine/core'
 import { IconArrowBackUp, IconCopy, IconGitBranch, IconPencil, IconStack2 } from '@tabler/icons-react'
 import { showNotification } from '@mantine/notifications'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, SoftwareLibraryListItem, SoftwareLibraryVersionSummary } from '../lib/api'
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
@@ -31,9 +31,11 @@ type ScopeFilter = 'local' | 'global' | 'all'
 
 export default function SoftwareLibraryPage() {
   const queryClient = useQueryClient()
-  const [scope, setScope] = useState<ScopeFilter>('local')
+  const [params, setParams] = useSearchParams()
+  const scopeParam = (params.get('softwareScope') as ScopeFilter | null) ?? 'local'
+  const scope: ScopeFilter = ['local', 'global', 'all'].includes(scopeParam) ? scopeParam : 'local'
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(params.get('softwareId'))
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorItem, setEditorItem] = useState<SoftwareLibraryListItem | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
@@ -52,6 +54,24 @@ export default function SoftwareLibraryPage() {
     if (!selectedId && items[0]) setSelectedId(items[0].id)
     if (selectedId && !items.some((it) => it.id === selectedId) && items[0]) setSelectedId(items[0].id)
   }, [items, selectedId])
+
+  useEffect(() => {
+    const requestedId = (params.get('softwareId') || '').trim() || null
+    if (requestedId && requestedId !== selectedId) {
+      setSelectedId(requestedId)
+    }
+  }, [params, selectedId])
+
+  useEffect(() => {
+    const currentScope = (params.get('softwareScope') || '').trim() || null
+    const currentId = (params.get('softwareId') || '').trim() || null
+    if (currentScope === scope && currentId === selectedId) return
+    const next = new URLSearchParams(params)
+    next.set('softwareScope', scope)
+    if (selectedId) next.set('softwareId', selectedId)
+    else next.delete('softwareId')
+    setParams(next, { replace: true })
+  }, [params, scope, selectedId, setParams])
 
   const selectedItem = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId])
 
@@ -83,8 +103,13 @@ export default function SoftwareLibraryPage() {
     mutationFn: async () => api.cloneGlobalSoftwareLibraryItem(selectedId!, { new_name: cloneName || undefined }),
     onSuccess: async (resp) => {
       await queryClient.invalidateQueries({ queryKey: ['software-library-v2'] })
-      setScope('local')
       setSelectedId(resp.item.id)
+      setParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('softwareScope', 'local')
+        next.set('softwareId', resp.item.id)
+        return next
+      }, { replace: true })
       setCloneOpen(false)
     },
   })
@@ -142,7 +167,17 @@ export default function SoftwareLibraryPage() {
       />
 
       <Group>
-        <SegmentedControl value={scope} onChange={(v) => setScope(v as ScopeFilter)} data={[{ label: 'Tenant', value: 'local' }, { label: 'Shared', value: 'global' }, { label: 'All', value: 'all' }]} />
+        <SegmentedControl
+          value={scope}
+          onChange={(v) =>
+            setParams((prev) => {
+              const next = new URLSearchParams(prev)
+              next.set('softwareScope', v)
+              return next
+            }, { replace: true })
+          }
+          data={[{ label: 'Tenant', value: 'local' }, { label: 'Shared', value: 'global' }, { label: 'All', value: 'all' }]}
+        />
         <TextInput placeholder="Search by name/id/package" value={search} onChange={(e) => setSearch(e.currentTarget.value)} style={{ flex: 1 }} />
       </Group>
 

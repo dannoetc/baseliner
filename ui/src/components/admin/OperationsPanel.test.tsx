@@ -1,0 +1,302 @@
+// @vitest-environment jsdom
+
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MantineProvider } from '@mantine/core'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import OperationsPanel from './OperationsPanel'
+import * as adminApi from '../../lib/adminApi'
+import { api } from '../../lib/api'
+
+vi.mock('../../lib/adminApi', async () => {
+  const actual = await vi.importActual<typeof import('../../lib/adminApi')>('../../lib/adminApi')
+  return {
+    ...actual,
+    getUpdatesSummary: vi.fn(),
+    listUpdateOffers: vi.fn(),
+    listUpdateHistory: vi.fn(),
+    listAutomationWindows: vi.fn(),
+    queueUpdateScan: vi.fn(),
+    queueUpdateInstall: vi.fn(),
+    createAutomationWindow: vi.fn(),
+    pruneTenant: vi.fn(),
+  }
+})
+
+vi.mock('../../lib/api', async () => {
+  const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api')
+  return {
+    ...actual,
+    api: {
+      ...(actual.api as Record<string, unknown>),
+      listSoftwareLibraryV2: vi.fn(),
+    },
+  }
+})
+
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+
+  class ResizeObserverMock {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  vi.stubGlobal('ResizeObserver', ResizeObserverMock)
+})
+
+beforeEach(() => {
+  vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-03-28T12:00:00Z').getTime())
+})
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
+
+function primeBaseMocks() {
+  vi.mocked(adminApi.getUpdatesSummary).mockResolvedValue({
+    total_available: 4,
+    winget_available: 3,
+    windows_update_available: 1,
+    reboot_required_devices: 1,
+    approved_scopes: 1,
+    paused_scopes: 0,
+    intune_open_insights: 0,
+    stale_offer_count: 1,
+    stale_device_count: 1,
+    aging_offer_count: 0,
+  })
+  vi.mocked(adminApi.listUpdateHistory).mockResolvedValue([])
+  vi.mocked(adminApi.listAutomationWindows).mockResolvedValue([])
+  vi.mocked(api.listSoftwareLibraryV2).mockResolvedValue({
+    items: [
+      {
+        id: 'lib-firefox',
+        name: 'Mozilla Firefox',
+        scope: 'local',
+        source_type: 'winget',
+        winget_id: 'Mozilla.Firefox',
+      },
+    ],
+  } as Awaited<ReturnType<typeof api.listSoftwareLibraryV2>>)
+}
+
+function renderPanel() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  })
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MantineProvider>
+        <MemoryRouter>
+          <OperationsPanel tenantId="tenant-1" />
+        </MemoryRouter>
+      </MantineProvider>
+    </QueryClientProvider>
+  )
+}
+
+describe('OperationsPanel', () => {
+  test('groups winget offers into applications and preserves library drill-through', async () => {
+    primeBaseMocks()
+    vi.mocked(adminApi.listUpdateOffers).mockResolvedValue([
+      {
+        id: 'offer-firefox-1',
+        tenant_id: 'tenant-1',
+        device_id: 'device-1',
+        source: 'winget',
+        update_key: 'Mozilla.Firefox',
+        title: 'Mozilla Firefox',
+        classification: 'software',
+        kb_ids: [],
+        current_version: '126.0',
+        available_version: '127.0',
+        reboot_required: false,
+        status: 'available',
+        raw: {},
+        detected_at: '2026-03-28T10:00:00Z',
+        last_seen_at: '2026-03-28T10:00:00Z',
+        freshness_state: 'fresh',
+        freshness_age_hours: 0.2,
+        ownership_state: 'managed_by_policy',
+        ownership_library_item_id: 'lib-firefox',
+        ownership_library_item_name: 'Mozilla Firefox',
+      },
+      {
+        id: 'offer-firefox-2',
+        tenant_id: 'tenant-1',
+        device_id: 'device-2',
+        source: 'winget',
+        update_key: 'Mozilla.Firefox',
+        title: 'Mozilla Firefox',
+        classification: 'software',
+        kb_ids: [],
+        current_version: '126.0',
+        available_version: '127.0',
+        reboot_required: true,
+        status: 'available',
+        raw: {},
+        detected_at: '2026-03-25T10:00:00Z',
+        last_seen_at: '2026-03-25T10:00:00Z',
+        freshness_state: 'stale',
+        freshness_age_hours: 96,
+        ownership_state: 'managed_by_policy',
+        ownership_library_item_id: 'lib-firefox',
+        ownership_library_item_name: 'Mozilla Firefox',
+      },
+      {
+        id: 'offer-slack-1',
+        tenant_id: 'tenant-1',
+        device_id: 'device-3',
+        source: 'winget',
+        update_key: 'SlackTechnologies.Slack',
+        title: 'Slack',
+        classification: 'software',
+        kb_ids: [],
+        current_version: '4.38',
+        available_version: '4.39',
+        reboot_required: false,
+        status: 'available',
+        raw: {},
+        detected_at: '2026-03-28T11:00:00Z',
+        last_seen_at: '2026-03-28T11:00:00Z',
+        freshness_state: 'fresh',
+        freshness_age_hours: 0.1,
+        ownership_state: 'ad_hoc',
+        ownership_library_item_id: null,
+        ownership_library_item_name: null,
+      },
+      {
+        id: 'offer-kb-1',
+        tenant_id: 'tenant-1',
+        device_id: 'device-4',
+        source: 'windows_update',
+        update_key: 'KB5039999',
+        title: '2026-03 Cumulative Update',
+        classification: 'security',
+        kb_ids: ['KB5039999'],
+        current_version: null,
+        available_version: null,
+        reboot_required: true,
+        status: 'available',
+        raw: {},
+        detected_at: '2026-03-28T09:00:00Z',
+        last_seen_at: '2026-03-28T09:00:00Z',
+        freshness_state: 'fresh',
+        freshness_age_hours: 1,
+        ownership_state: 'windows_update',
+        ownership_library_item_id: null,
+        ownership_library_item_name: null,
+      },
+    ])
+
+    renderPanel()
+
+    expect(await screen.findByText('Applications needing attention')).toBeInTheDocument()
+    expect((await screen.findAllByText('Mozilla Firefox')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Slack').length).toBeGreaterThan(0)
+    expect(screen.getByText('2 devices')).toBeInTheDocument()
+    expect(screen.getByText('Coverage is improving, but ownership is still uneven')).toBeInTheDocument()
+    expect(screen.getByText('Policy Managed')).toBeInTheDocument()
+    expect(screen.getByText('Library Backed')).toBeInTheDocument()
+    expect(screen.getByText('Ad Hoc Exposure')).toBeInTheDocument()
+    expect(screen.getAllByText('50%').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('1 loaded offer row across 1 device still have no Library or policy owner.')).toBeInTheDocument()
+    expect(screen.getByText('Onboarding suggestions')).toBeInTheDocument()
+    expect(screen.getByText('Add to Software Library')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open Software Library' })).toHaveAttribute(
+      'href',
+      '/library?tab=software'
+    )
+    expect(
+      screen.getByText('Add it to Software Library now, then decide whether it should become a policy-managed standard.')
+    ).toBeInTheDocument()
+
+    const libraryLinks = screen.getAllByRole('link', { name: 'Library item' })
+    expect(libraryLinks[0]).toHaveAttribute(
+      'href',
+      '/library?tab=software&softwareId=lib-firefox&softwareScope=local'
+    )
+
+    expect(screen.getByText('Detected update offers')).toBeInTheDocument()
+    expect(screen.getByText('2026-03 Cumulative Update')).toBeInTheDocument()
+    expect(screen.getAllByText('Windows Update').length).toBeGreaterThan(0)
+  })
+
+  test('uses bounded disclosure when application groups overflow', async () => {
+    primeBaseMocks()
+    vi.mocked(adminApi.getUpdatesSummary).mockResolvedValue({
+      total_available: 13,
+      winget_available: 13,
+      windows_update_available: 0,
+      reboot_required_devices: 0,
+      approved_scopes: 1,
+      paused_scopes: 0,
+      intune_open_insights: 0,
+      stale_offer_count: 0,
+      stale_device_count: 0,
+      aging_offer_count: 0,
+    })
+    vi.mocked(adminApi.listUpdateOffers).mockResolvedValue(
+      Array.from({ length: 13 }, (_, index) => ({
+        id: `offer-${index + 1}`,
+        tenant_id: 'tenant-1',
+        device_id: `device-${index + 1}`,
+        source: 'winget',
+        update_key: `Vendor.App${index + 1}`,
+        title: `App ${index + 1}`,
+        classification: 'software',
+        kb_ids: [],
+        current_version: '1.0',
+        available_version: '1.1',
+        reboot_required: false,
+        status: 'available',
+        raw: {},
+        detected_at: '2026-03-28T10:00:00Z',
+        last_seen_at: '2026-03-28T10:00:00Z',
+        freshness_state: 'fresh',
+        freshness_age_hours: 0.1,
+        ownership_state: 'ad_hoc',
+        ownership_library_item_id: null,
+        ownership_library_item_name: null,
+      }))
+    )
+
+    renderPanel()
+
+    expect(
+      await screen.findByText(
+        'Showing 12 of 13 applications based on the current loaded offers.'
+      )
+    ).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Show all 13' }))
+
+    expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
+    expect(screen.getAllByText('App 13').length).toBeGreaterThan(0)
+  })
+})

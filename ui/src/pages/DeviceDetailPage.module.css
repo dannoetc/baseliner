@@ -274,6 +274,16 @@
   color: #7E8380;
 }
 
+.offerMetaText {
+  max-width: 32ch;
+  line-height: 1.4;
+}
+
+.updateContextNote {
+  max-width: 52ch;
+  line-height: 1.45;
+}
+
 .activityRow {
   border: 1px solid rgba(81, 87, 81, 0.08);
   border-radius: 10px;

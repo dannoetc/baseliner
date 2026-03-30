@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.time import utcnow
@@ -16,6 +17,8 @@ from baseliner_server.db.models import (
     DeviceGroupMembership,
     DeviceStatus,
     DeviceUpdateOffer,
+    SoftwareLibraryItem,
+    SoftwareLibraryScope,
     TenantIntegrationInsight,
     UpdateApproval,
 )
@@ -24,6 +27,134 @@ from baseliner_server.services.device_capabilities import device_supports_update
 VALID_SOURCES = {"winget", "windows_update"}
 VALID_WINDOWS_CLASSIFICATIONS = {"security", "quality"}
 VALID_SCOPE_TYPES = {"tenant", "device", "group"}
+
+FRESHNESS_AGING_HOURS = 24
+FRESHNESS_STALE_HOURS = 72
+
+
+def _normalize_utc_datetime(value: Any) -> datetime:
+    if isinstance(value, str):
+        candidate = value.strip()
+        if candidate.endswith("Z"):
+            candidate = f"{candidate[:-1]}+00:00"
+        value = datetime.fromisoformat(candidate)
+    if not isinstance(value, datetime):
+        raise TypeError("expected datetime-compatible value")
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def compute_offer_freshness(detected_at: Any, now: Any) -> tuple[str, float | None]:
+    """Return (freshness_state, age_hours) for an offer based on its detection timestamp."""
+    try:
+        normalized_now = _normalize_utc_datetime(now)
+        normalized_detected_at = _normalize_utc_datetime(detected_at)
+        age_hours = (normalized_now - normalized_detected_at).total_seconds() / 3600
+    except Exception:
+        return "stale", None
+    if age_hours < FRESHNESS_AGING_HOURS:
+        return "fresh", round(age_hours, 2)
+    if age_hours < FRESHNESS_STALE_HOURS:
+        return "aging", round(age_hours, 2)
+    return "stale", round(age_hours, 2)
+
+
+def build_library_winget_lookup(
+    db: Session, *, tenant_id: uuid.UUID
+) -> dict[str, dict[str, str]]:
+    """Return a map of normalized winget_id -> {id, name} for all active, visible library items."""
+    rows = list(
+        db.scalars(
+            select(SoftwareLibraryItem).where(
+                SoftwareLibraryItem.active.is_(True),
+                SoftwareLibraryItem.winget_id.isnot(None),
+                or_(
+                    SoftwareLibraryItem.scope == SoftwareLibraryScope.global_,
+                    and_(
+                        SoftwareLibraryItem.scope.in_(
+                            [SoftwareLibraryScope.local, SoftwareLibraryScope.tenant]
+                        ),
+                        SoftwareLibraryItem.tenant_id == tenant_id,
+                    ),
+                ),
+            )
+        ).all()
+    )
+    result: dict[str, dict[str, str]] = {}
+    for row in rows:
+        key = str(row.winget_id or "").strip().lower()
+        if key:
+            result[key] = {"id": str(row.id), "name": str(row.name or "")}
+    return result
+
+
+def extract_policy_winget_ids(policy: dict[str, Any]) -> dict[str, dict[str, str | None]]:
+    """Extract normalized package_id -> {software_item_id} for winget.package resources in a compiled policy document."""
+    resources = policy.get("resources") if isinstance(policy, dict) else None
+    if not isinstance(resources, list):
+        return {}
+    result: dict[str, dict[str, str | None]] = {}
+    for res in resources:
+        if not isinstance(res, dict):
+            continue
+        if str(res.get("type") or "").strip().lower() != "winget.package":
+            continue
+        pkg_id: str | None = None
+        for key in ("package_id", "packageId", "winget_id", "wingetId", "package"):
+            v = res.get(key)
+            if isinstance(v, str) and v.strip():
+                pkg_id = v.strip().lower()
+                break
+        if not pkg_id:
+            continue
+        software_item_id = str(res.get("software_item_id") or "").strip() or None
+        result[pkg_id] = {"software_item_id": software_item_id}
+    return result
+
+
+def enrich_offer_record(
+    row: DeviceUpdateOffer,
+    *,
+    now: Any,
+    library_lookup: dict[str, dict[str, str]],
+    policy_winget_ids: dict[str, dict[str, str | None]] | None,
+) -> dict[str, Any]:
+    """Return freshness and ownership enrichment fields for a single offer row."""
+    freshness_state, freshness_age_hours = compute_offer_freshness(row.detected_at, now)
+
+    ownership_state: str | None = None
+    ownership_library_item_id: str | None = None
+    ownership_library_item_name: str | None = None
+
+    if row.source == "windows_update":
+        ownership_state = "windows_update"
+    else:
+        key = str(row.update_key or "").strip().lower()
+        if policy_winget_ids is not None and key in policy_winget_ids:
+            ownership_state = "managed_by_policy"
+            software_item_id = policy_winget_ids[key].get("software_item_id")
+            lib = library_lookup.get(key)
+            if lib:
+                ownership_library_item_id = software_item_id or lib["id"]
+                ownership_library_item_name = lib["name"]
+            elif software_item_id:
+                ownership_library_item_id = software_item_id
+        elif key in library_lookup:
+            ownership_state = "library_managed"
+            lib = library_lookup[key]
+            ownership_library_item_id = lib["id"]
+            ownership_library_item_name = lib["name"]
+        else:
+            ownership_state = "ad_hoc"
+
+    return {
+        "freshness_state": freshness_state,
+        "freshness_age_hours": freshness_age_hours,
+        "ownership_state": ownership_state,
+        "ownership_library_item_id": ownership_library_item_id,
+        "ownership_library_item_name": ownership_library_item_name,
+    }
 
 
 def normalize_sources(raw: list[str] | tuple[str, ...] | None) -> list[str]:
@@ -314,7 +445,7 @@ def sync_update_offers_from_command(
         )
 
 
-def summarize_updates(db: Session, *, tenant_id: uuid.UUID) -> dict[str, int]:
+def summarize_updates(db: Session, *, tenant_id: uuid.UUID) -> dict[str, Any]:
     total_available = int(
         db.scalar(
             select(func.count())
@@ -391,6 +522,46 @@ def summarize_updates(db: Session, *, tenant_id: uuid.UUID) -> dict[str, int]:
         )
         or 0
     )
+    now = utcnow()
+    stale_cutoff = now - timedelta(hours=FRESHNESS_STALE_HOURS)
+    aging_cutoff = now - timedelta(hours=FRESHNESS_AGING_HOURS)
+    stale_offer_count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(DeviceUpdateOffer)
+            .where(
+                DeviceUpdateOffer.tenant_id == tenant_id,
+                DeviceUpdateOffer.status == "available",
+                DeviceUpdateOffer.detected_at < stale_cutoff,
+            )
+        )
+        or 0
+    )
+    stale_device_count = int(
+        db.scalar(
+            select(func.count(func.distinct(DeviceUpdateOffer.device_id)))
+            .select_from(DeviceUpdateOffer)
+            .where(
+                DeviceUpdateOffer.tenant_id == tenant_id,
+                DeviceUpdateOffer.status == "available",
+                DeviceUpdateOffer.detected_at < stale_cutoff,
+            )
+        )
+        or 0
+    )
+    aging_offer_count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(DeviceUpdateOffer)
+            .where(
+                DeviceUpdateOffer.tenant_id == tenant_id,
+                DeviceUpdateOffer.status == "available",
+                DeviceUpdateOffer.detected_at >= stale_cutoff,
+                DeviceUpdateOffer.detected_at < aging_cutoff,
+            )
+        )
+        or 0
+    )
     return {
         "total_available": total_available,
         "winget_available": winget_available,
@@ -399,6 +570,9 @@ def summarize_updates(db: Session, *, tenant_id: uuid.UUID) -> dict[str, int]:
         "approved_scopes": approved_scopes,
         "paused_scopes": paused_scopes,
         "intune_open_insights": intune_open_insights,
+        "stale_offer_count": stale_offer_count,
+        "stale_device_count": stale_device_count,
+        "aging_offer_count": aging_offer_count,
     }
 
 

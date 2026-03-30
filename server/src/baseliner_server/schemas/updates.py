@@ -56,6 +56,12 @@ class DeviceUpdateOfferRecord(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
     detected_at: datetime
     last_seen_at: datetime
+    # Server-computed enrichment
+    freshness_state: str | None = None  # "fresh" | "aging" | "stale"
+    freshness_age_hours: float | None = None
+    ownership_state: str | None = None  # "windows_update" | "managed_by_policy" | "library_managed" | "ad_hoc"
+    ownership_library_item_id: str | None = None
+    ownership_library_item_name: str | None = None
 
 
 class UpdateActionRequest(BaseModel):
@@ -99,3 +105,6 @@ class UpdatesSummaryResponse(BaseModel):
     approved_scopes: int
     paused_scopes: int
     intune_open_insights: int
+    stale_offer_count: int = 0
+    stale_device_count: int = 0
+    aging_offer_count: int = 0

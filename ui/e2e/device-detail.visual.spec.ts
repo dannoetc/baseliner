@@ -39,6 +39,14 @@ test('device detail visual audit snapshots', async ({ page }) => {
         effective_policy: {
           policy_name: 'Windows Baseline',
           mode: 'enforce',
+          document: {
+            resources: [
+              {
+                type: 'winget.package',
+                package_id: 'Google.Chrome',
+              },
+            ],
+          },
         },
         last_run: { status: 'failed' },
         last_run_items: [
@@ -106,6 +114,71 @@ test('device detail visual audit snapshots', async ({ page }) => {
     })
   })
 
+  await page.route('**/api/v1/admin/updates/offers**', async (route) => {
+    const offers = Array.from({ length: 10 }, (_, idx) => ({
+      id: `offer-${idx + 1}`,
+      tenant_id: 'tenant-1',
+      device_id: 'dev-1',
+      source: idx === 9 ? 'windows_update' : 'winget',
+      update_key:
+        idx === 0
+          ? 'Google.Chrome'
+          : idx === 1
+            ? 'Mozilla.Firefox'
+            : idx === 9
+              ? 'KB5030303'
+              : `Vendor.App${idx + 1}`,
+      title:
+        idx === 0
+          ? 'Google Chrome'
+          : idx === 1
+            ? 'Mozilla Firefox'
+            : idx === 9
+              ? '2026-03 Cumulative Update'
+              : `Vendor App ${idx + 1}`,
+      classification: idx === 9 ? 'quality' : 'software',
+      kb_ids: idx === 9 ? ['KB5030303'] : [],
+      current_version: idx === 9 ? null : `1.${idx}.0`,
+      available_version: idx === 9 ? null : `1.${idx}.1`,
+      reboot_required: idx === 9,
+      status: 'available',
+      raw: {},
+      detected_at: idx < 2 ? '2026-03-05T18:00:00Z' : '2026-03-01T18:00:00Z',
+      last_seen_at: '2026-03-05T18:00:00Z',
+    }))
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(offers),
+    })
+  })
+
+  await page.route('**/api/v1/admin/software-library**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [
+          {
+            id: 'lib-chrome',
+            name: 'Google Chrome',
+            scope: 'local',
+            source_type: 'winget',
+            winget_id: 'Google.Chrome',
+          },
+          {
+            id: 'lib-firefox',
+            name: 'Mozilla Firefox',
+            scope: 'global',
+            source_type: 'winget',
+            winget_id: 'Mozilla.Firefox',
+          },
+        ],
+      }),
+    })
+  })
+
   await page.route('**/api/v1/admin/tenants/tenant-1/device-commands/cmd-preflight', async (route) => {
     await route.fulfill({
       status: 200,
@@ -122,7 +195,29 @@ test('device detail visual audit snapshots', async ({ page }) => {
           collected_at: '2026-03-05T17:46:46Z',
           winget: { available: false },
           network: { adapters: [], total_adapters: 0, ip_addresses: [] },
-          installed_software: { total_found: 0, items: [] },
+          installed_software: {
+            total_found: 3,
+            items: [
+              {
+                name: 'Google Chrome',
+                version: '134.0.6998.89',
+                publisher: 'Google LLC',
+                install_date: '20260301',
+              },
+              {
+                name: 'Mozilla Firefox',
+                version: '136.0',
+                publisher: 'Mozilla',
+                install_date: '20260227',
+              },
+              {
+                name: '7-Zip',
+                version: '24.08',
+                publisher: 'Igor Pavlov',
+                install_date: '20260214',
+              },
+            ],
+          },
         }),
       }),
     })
@@ -207,6 +302,23 @@ test('device detail visual audit snapshots', async ({ page }) => {
   })
   await page.keyboard.press('Escape')
   await page.getByRole('dialog', { name: 'Command Execution' }).waitFor({ state: 'hidden' })
+
+  await page.getByRole('tab', { name: 'Updates' }).click()
+  await page.getByText('Detected offers').waitFor({ state: 'visible' })
+  await page.waitForTimeout(350)
+  await page.screenshot({
+    path: '../.artifacts/ui-audit/device-detail-mock-updates.png',
+    fullPage: true,
+  })
+
+  await page.getByRole('tab', { name: 'Inventory' }).click()
+  await page.getByText('Applications').waitFor({ state: 'visible' })
+  await page.getByRole('table').first().waitFor({ state: 'visible' })
+  await page.waitForTimeout(350)
+  await page.screenshot({
+    path: '../.artifacts/ui-audit/device-detail-mock-inventory.png',
+    fullPage: true,
+  })
 
   await page.getByRole('tab', { name: 'History' }).click()
   await page.waitForTimeout(350)

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Alert,
+  Anchor,
   Badge,
   Button,
   Checkbox,
@@ -16,12 +17,58 @@ import {
 } from "@mantine/core";
 import { showNotification } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import * as adminApi from "../../lib/adminApi";
+import { api, type SoftwareLibraryListItem } from "../../lib/api";
 
 type UpdateScopeType = "tenant" | "device" | "group";
 type UpdateSource = "winget" | "windows_update";
 type UpdateClass = "security" | "quality";
 type RebootPolicy = "defer" | "allow";
+
+type OfferFreshnessMeta = {
+  state: "fresh" | "aging" | "stale" | "unknown";
+  label: string;
+  tone: "olive" | "yellow" | "orange" | "gray";
+  detail: string;
+};
+
+type OfferOwnershipMeta = {
+  state:
+    | "managed_by_policy"
+    | "library_managed"
+    | "ad_hoc"
+    | "windows_update"
+    | "unclassified";
+  label: string;
+  tone: "olive" | "teal" | "gray" | "blue" | "yellow";
+  detail: string;
+};
+
+type ApplicationOwnershipSummary = {
+  state: "managed_by_policy" | "library_managed" | "ad_hoc" | "mixed" | "unclassified";
+  label: string;
+  tone: "olive" | "teal" | "gray" | "yellow";
+  detail: string;
+};
+
+type ApplicationMaintenanceRow = {
+  key: string;
+  name: string;
+  deviceCount: number;
+  deviceLabel: string;
+  offerCount: number;
+  versionLabel: string;
+  rebootRequiredCount: number;
+  freshness: OfferFreshnessMeta;
+  ownership: ApplicationOwnershipSummary;
+  maintenanceLabel: string;
+  maintenanceDetail: string;
+  libraryHref: string | null;
+};
+
+const UPDATE_OFFER_LIMIT = 500;
+const APPLICATION_ROW_LIMIT = 12;
 
 type UpdatesPanelProps = {
   tenantId: string | null;
@@ -45,6 +92,289 @@ function historyBadgeColor(status: string) {
   return "gray";
 }
 
+function normalizeLookupValue(value?: string | null) {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+function relativeTimeLabelFrom(value?: string | null, nowMs: number = Date.now()) {
+  if (!value) return "—";
+  const ts = new Date(value).getTime();
+  if (Number.isNaN(ts)) return "—";
+  const diff = nowMs - ts;
+  if (diff < 0) return "just now";
+  const seconds = Math.floor(diff / 1000);
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  const years = Math.floor(months / 12);
+  return `${years}y ago`;
+}
+
+function formatTimestampLabel(value?: string | null) {
+  if (!value) return "Unknown";
+  const ts = new Date(value).getTime();
+  if (Number.isNaN(ts)) return "Unknown";
+  return new Date(ts).toLocaleString();
+}
+
+function mapOfferFreshness(offer: adminApi.DeviceUpdateOfferRecord): OfferFreshnessMeta {
+  const relativeLabel = relativeTimeLabelFrom(offer.detected_at);
+  const absoluteLabel = formatTimestampLabel(offer.detected_at);
+  if (offer.freshness_state === "fresh" && offer.freshness_age_hours != null) {
+    return {
+      state: "fresh",
+      label: "Fresh",
+      tone: "olive",
+      detail: `Detected ${relativeLabel} (${absoluteLabel}).`,
+    };
+  }
+  if (offer.freshness_state === "aging" && offer.freshness_age_hours != null) {
+    return {
+      state: "aging",
+      label: "Aging",
+      tone: "yellow",
+      detail: `Detected ${relativeLabel}. Run another scan if you need same-day confidence.`,
+    };
+  }
+  if (offer.freshness_state === "stale" && offer.freshness_age_hours != null) {
+    return {
+      state: "stale",
+      label: "Stale",
+      tone: "orange",
+      detail: `Detected ${relativeLabel}. Cached data is older than 3 days.`,
+    };
+  }
+
+  const detectedMs = new Date(offer.detected_at).getTime();
+  if (Number.isNaN(detectedMs)) {
+    return {
+      state: "unknown",
+      label: "Unknown",
+      tone: "gray",
+      detail: "Detection time could not be parsed for this cached offer.",
+    };
+  }
+
+  const ageHours = Math.max(0, (Date.now() - detectedMs) / (1000 * 60 * 60));
+  if (ageHours < 24) {
+    return {
+      state: "fresh",
+      label: "Fresh",
+      tone: "olive",
+      detail: `Detected ${relativeLabel} (${absoluteLabel}).`,
+    };
+  }
+  if (ageHours < 72) {
+    return {
+      state: "aging",
+      label: "Aging",
+      tone: "yellow",
+      detail: `Detected ${relativeLabel}. Run another scan if you need same-day confidence.`,
+    };
+  }
+  return {
+    state: "stale",
+    label: "Stale",
+    tone: "orange",
+    detail: `Detected ${relativeLabel}. Cached data is older than 3 days.`,
+  };
+}
+
+function mapOfferOwnership(offer: adminApi.DeviceUpdateOfferRecord): OfferOwnershipMeta {
+  if (offer.source !== "winget" || offer.ownership_state === "windows_update") {
+    return {
+      state: "windows_update",
+      label: "Windows Update",
+      tone: "blue",
+      detail: "Handled as an operating system update, not a Software Library application.",
+    };
+  }
+  if (offer.ownership_state === "managed_by_policy") {
+    return {
+      state: "managed_by_policy",
+      label: "Managed by policy",
+      tone: "olive",
+      detail: offer.ownership_library_item_name
+        ? `${offer.ownership_library_item_name} is already declared in policy.`
+        : "This application is already declared in policy.",
+    };
+  }
+  if (offer.ownership_state === "library_managed") {
+    return {
+      state: "library_managed",
+      label: "Library managed",
+      tone: "teal",
+      detail: offer.ownership_library_item_name
+        ? `${offer.ownership_library_item_name} exists in Software Library, but is not assigned to policy yet.`
+        : "Exists in Software Library, but is not assigned to policy yet.",
+    };
+  }
+  if (offer.ownership_state === "ad_hoc") {
+    return {
+      state: "ad_hoc",
+      label: "Ad hoc",
+      tone: "gray",
+      detail: "Detected as a raw update offer. Baseliner is not managing this application yet.",
+    };
+  }
+  return {
+    state: "unclassified",
+    label: "Unclassified",
+    tone: "yellow",
+    detail: "Ownership data was not returned for this offer.",
+  };
+}
+
+function buildSoftwareLibraryById(items: SoftwareLibraryListItem[]) {
+  return new Map(items.map((item) => [item.id, item] as const));
+}
+
+function buildSoftwareLibraryItemHref(item: Pick<SoftwareLibraryListItem, "id" | "scope">) {
+  const params = new URLSearchParams();
+  params.set("tab", "software");
+  params.set("softwareId", item.id);
+  params.set("softwareScope", item.scope === "global" ? "global" : "local");
+  return `/library?${params.toString()}`;
+}
+
+function summarizeApplicationOwnership(ownerships: OfferOwnershipMeta[]): ApplicationOwnershipSummary {
+  const counts = ownerships.reduce(
+    (acc, ownership) => {
+      acc[ownership.state] = (acc[ownership.state] ?? 0) + 1;
+      return acc;
+    },
+    {} as Record<OfferOwnershipMeta["state"], number>
+  );
+  const activeStates = Object.entries(counts).filter(([, count]) => count > 0);
+  if (activeStates.length <= 1) {
+    const state = (activeStates[0]?.[0] ?? "unclassified") as OfferOwnershipMeta["state"];
+    if (state === "managed_by_policy") {
+      return {
+        state,
+        label: "Managed by policy",
+        tone: "olive",
+        detail: "Every loaded device offer for this application is already governed by policy.",
+      };
+    }
+    if (state === "library_managed") {
+      return {
+        state,
+        label: "Library managed",
+        tone: "teal",
+        detail: "The application exists in Software Library, but the loaded offers are not yet policy-managed.",
+      };
+    }
+    if (state === "ad_hoc") {
+      return {
+        state,
+        label: "Ad hoc",
+        tone: "gray",
+        detail: "The loaded offers are raw update detections without Software Library or policy ownership.",
+      };
+    }
+    return {
+      state: "unclassified",
+      label: "Unclassified",
+      tone: "yellow",
+      detail: "Ownership data is incomplete for the loaded offers in this application group.",
+    };
+  }
+
+  const mixedSummary = [
+    counts.managed_by_policy ? `${counts.managed_by_policy} policy-managed` : null,
+    counts.library_managed ? `${counts.library_managed} library-managed` : null,
+    counts.ad_hoc ? `${counts.ad_hoc} ad hoc` : null,
+    counts.unclassified ? `${counts.unclassified} unclassified` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return {
+    state: "mixed",
+    label: "Mixed ownership",
+    tone: "yellow",
+    detail: `Loaded offers span multiple ownership states: ${mixedSummary}.`,
+  };
+}
+
+function summarizeApplicationFreshness(
+  offers: adminApi.DeviceUpdateOfferRecord[],
+  freshnessItems: OfferFreshnessMeta[]
+): OfferFreshnessMeta {
+  const stale = freshnessItems.filter((item) => item.state === "stale").length;
+  const aging = freshnessItems.filter((item) => item.state === "aging").length;
+  const oldest = offers
+    .map((offer) => new Date(offer.detected_at).getTime())
+    .filter((value) => !Number.isNaN(value))
+    .sort((left, right) => left - right)[0];
+  const oldestLabel = oldest ? relativeTimeLabelFrom(new Date(oldest).toISOString()) : "—";
+
+  if (stale > 0) {
+    return {
+      state: "stale",
+      label: "Stale",
+      tone: "orange",
+      detail: `${stale} device offer(s) are stale. Oldest cached offer ${oldestLabel}.`,
+    };
+  }
+  if (aging > 0) {
+    return {
+      state: "aging",
+      label: "Aging",
+      tone: "yellow",
+      detail: `${aging} device offer(s) are aging. Oldest cached offer ${oldestLabel}.`,
+    };
+  }
+  if (freshnessItems.some((item) => item.state === "fresh")) {
+    return {
+      state: "fresh",
+      label: "Fresh",
+      tone: "olive",
+      detail: `All loaded offers for this application were detected recently. Oldest cached offer ${oldestLabel}.`,
+    };
+  }
+  return {
+    state: "unknown",
+    label: "Unknown",
+    tone: "gray",
+    detail: "Detection age could not be established for the loaded offers in this application group.",
+  };
+}
+
+function applicationMaintenanceCopy(ownership: ApplicationOwnershipSummary) {
+  if (ownership.state === "managed_by_policy") {
+    return {
+      label: "Governed by policy",
+      detail: "Use the raw device rows below when you need to inspect or trigger execution.",
+    };
+  }
+  if (ownership.state === "library_managed") {
+    return {
+      label: "Assign to policy",
+      detail: "The package exists in Software Library, but it is not yet being enforced through policy.",
+    };
+  }
+  if (ownership.state === "ad_hoc") {
+    return {
+      label: "Candidate for onboarding",
+      detail: "This application is only showing up as a raw update target today.",
+    };
+  }
+  return {
+    label: "Normalize ownership",
+    detail: "The loaded offers do not agree on one ownership path yet.",
+  };
+}
+
 export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
   const qc = useQueryClient();
   const [approvalScopeType, setApprovalScopeType] = useState<UpdateScopeType>("tenant");
@@ -57,6 +387,8 @@ export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
   const [rebootPolicy, setRebootPolicy] = useState<RebootPolicy>("defer");
   const [offerDeviceId, setOfferDeviceId] = useState("");
   const [offerSourceFilter, setOfferSourceFilter] = useState<"all" | UpdateSource>("all");
+  const [applicationSearch, setApplicationSearch] = useState("");
+  const [showAllApplications, setShowAllApplications] = useState(false);
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     "all" | "pending" | "leased" | "succeeded" | "failed"
   >("all");
@@ -102,9 +434,15 @@ export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
       adminApi.listUpdateOffers(tenantId!, {
         device_id: offerDeviceId.trim() || null,
         source: offerSourceFilter === "all" ? null : offerSourceFilter,
-        limit: 150,
+        limit: UPDATE_OFFER_LIMIT,
       }),
     enabled: !!tenantId,
+  });
+  const softwareLibraryQ = useQuery({
+    queryKey: ["software-library-v2", "updates-panel", tenantId],
+    enabled: !!tenantId,
+    queryFn: () => api.listSoftwareLibraryV2({ scope: "all", limit: 500, include_inactive: false }),
+    staleTime: 60_000,
   });
   const historyQ = useQuery({
     queryKey: ["admin", "updates", "history", tenantId],
@@ -117,6 +455,146 @@ export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
     if (historyStatusFilter === "all") return rows;
     return rows.filter((row) => row.status === historyStatusFilter);
   }, [historyQ.data, historyStatusFilter]);
+
+  const offers = offersQ.data ?? [];
+  const softwareLibraryById = useMemo(
+    () => buildSoftwareLibraryById(softwareLibraryQ.data?.items ?? []),
+    [softwareLibraryQ.data?.items]
+  );
+  const applicationRows = useMemo<ApplicationMaintenanceRow[]>(() => {
+    const grouped = new Map<
+      string,
+      {
+        name: string;
+        offers: adminApi.DeviceUpdateOfferRecord[];
+        ownerships: OfferOwnershipMeta[];
+        freshnessItems: OfferFreshnessMeta[];
+        deviceIds: Set<string>;
+        versions: Set<string>;
+        rebootRequiredCount: number;
+        libraryItemIds: Set<string>;
+      }
+    >();
+
+    for (const offer of offers) {
+      if (offer.source !== "winget") continue;
+      const key = normalizeLookupValue(offer.update_key || offer.title) || offer.id;
+      const existing = grouped.get(key) ?? {
+        name: offer.title || offer.update_key || "Unknown application",
+        offers: [],
+        ownerships: [],
+        freshnessItems: [],
+        deviceIds: new Set<string>(),
+        versions: new Set<string>(),
+        rebootRequiredCount: 0,
+        libraryItemIds: new Set<string>(),
+      };
+      existing.offers.push(offer);
+      existing.ownerships.push(mapOfferOwnership(offer));
+      existing.freshnessItems.push(mapOfferFreshness(offer));
+      existing.deviceIds.add(offer.device_id);
+      if (offer.available_version || offer.current_version) {
+        existing.versions.add(offer.available_version || offer.current_version || "");
+      }
+      if (offer.reboot_required) existing.rebootRequiredCount += 1;
+      if (offer.ownership_library_item_id) {
+        existing.libraryItemIds.add(offer.ownership_library_item_id);
+      }
+      grouped.set(key, existing);
+    }
+
+    return Array.from(grouped.entries())
+      .map(([key, group]) => {
+        const ownership = summarizeApplicationOwnership(group.ownerships);
+        const freshness = summarizeApplicationFreshness(group.offers, group.freshnessItems);
+        const maintenance = applicationMaintenanceCopy(ownership);
+        const [singleLibraryItemId] = Array.from(group.libraryItemIds);
+        const libraryItem =
+          group.libraryItemIds.size === 1 && singleLibraryItemId
+            ? softwareLibraryById.get(singleLibraryItemId) ?? null
+            : null;
+        return {
+          key,
+          name: group.name,
+          deviceCount: group.deviceIds.size,
+          deviceLabel: group.deviceIds.size === 1 ? "1 device" : `${group.deviceIds.size} devices`,
+          offerCount: group.offers.length,
+          versionLabel:
+            group.versions.size === 0
+              ? "—"
+              : group.versions.size === 1
+                ? Array.from(group.versions)[0] || "—"
+                : `${group.versions.size} versions`,
+          rebootRequiredCount: group.rebootRequiredCount,
+          freshness,
+          ownership,
+          maintenanceLabel: maintenance.label,
+          maintenanceDetail: maintenance.detail,
+          libraryHref: libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null,
+        } satisfies ApplicationMaintenanceRow;
+      })
+      .sort((left, right) => {
+        const ownershipRank = (row: ApplicationMaintenanceRow) => {
+          if (row.ownership.state === "mixed") return 0;
+          if (row.ownership.state === "ad_hoc") return 1;
+          if (row.ownership.state === "library_managed") return 2;
+          if (row.ownership.state === "managed_by_policy") return 3;
+          return 4;
+        };
+        const freshnessRank = (row: ApplicationMaintenanceRow) => {
+          if (row.freshness.state === "stale") return 0;
+          if (row.freshness.state === "aging") return 1;
+          if (row.freshness.state === "fresh") return 2;
+          return 3;
+        };
+        return (
+          ownershipRank(left) - ownershipRank(right) ||
+          freshnessRank(left) - freshnessRank(right) ||
+          right.deviceCount - left.deviceCount ||
+          left.name.localeCompare(right.name)
+        );
+      });
+  }, [offers, softwareLibraryById]);
+  const filteredApplicationRows = useMemo(() => {
+    const query = applicationSearch.trim().toLowerCase();
+    if (!query) return applicationRows;
+    return applicationRows.filter((row) => {
+      return (
+        row.name.toLowerCase().includes(query) ||
+        row.ownership.label.toLowerCase().includes(query) ||
+        row.maintenanceLabel.toLowerCase().includes(query)
+      );
+    });
+  }, [applicationRows, applicationSearch]);
+  const visibleApplicationRows =
+    showAllApplications || filteredApplicationRows.length <= APPLICATION_ROW_LIMIT
+      ? filteredApplicationRows
+      : filteredApplicationRows.slice(0, APPLICATION_ROW_LIMIT);
+  const hasApplicationOverflow = filteredApplicationRows.length > APPLICATION_ROW_LIMIT;
+  const applicationSummary = useMemo(() => {
+    return applicationRows.reduce(
+      (acc, row) => {
+        acc.total += 1;
+        if (row.ownership.state === "managed_by_policy") acc.managedByPolicy += 1;
+        else if (row.ownership.state === "library_managed") acc.libraryManaged += 1;
+        else if (row.ownership.state === "ad_hoc") acc.adHoc += 1;
+        else if (row.ownership.state === "mixed") acc.mixed += 1;
+        if (row.freshness.state === "stale") acc.stale += 1;
+        return acc;
+      },
+      { total: 0, managedByPolicy: 0, libraryManaged: 0, adHoc: 0, mixed: 0, stale: 0 }
+    );
+  }, [applicationRows]);
+  const estimatedMatchingOffers = useMemo(() => {
+    if (offerDeviceId.trim()) return null;
+    if (offerSourceFilter === "winget") return summaryQ.data?.winget_available ?? null;
+    if (offerSourceFilter === "windows_update") {
+      return summaryQ.data?.windows_update_available ?? null;
+    }
+    return summaryQ.data?.total_available ?? null;
+  }, [offerDeviceId, offerSourceFilter, summaryQ.data]);
+  const partialOfferWindow =
+    estimatedMatchingOffers != null && offers.length < estimatedMatchingOffers;
 
   const invalidate = async () => {
     await Promise.all([
@@ -485,10 +963,181 @@ export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
       <Paper p="md" withBorder>
         <Group justify="space-between" align="flex-end" mb="sm">
           <div>
+            <Title order={5}>Applications needing attention</Title>
+            <Text c="dimmed" size="sm">
+              Group winget-backed updates by application so ownership and next action are readable
+              before you inspect raw device rows. Windows Update patches stay in the raw offer
+              table below.
+            </Text>
+          </div>
+          <TextInput
+            label="Filter applications"
+            placeholder="Name, ownership, or next step"
+            value={applicationSearch}
+            onChange={(e) => {
+              setApplicationSearch(e.currentTarget.value);
+              setShowAllApplications(false);
+            }}
+            w={280}
+          />
+        </Group>
+
+        <Group gap="xs" mb="sm">
+          <Badge variant="light" color="gray">
+            {applicationSummary.total} applications
+          </Badge>
+          <Badge variant="light" color="olive">
+            {applicationSummary.managedByPolicy} managed
+          </Badge>
+          <Badge variant="light" color="teal">
+            {applicationSummary.libraryManaged} library only
+          </Badge>
+          <Badge variant="light" color="gray">
+            {applicationSummary.adHoc} ad hoc
+          </Badge>
+          {applicationSummary.mixed > 0 ? (
+            <Badge variant="light" color="yellow">
+              {applicationSummary.mixed} mixed
+            </Badge>
+          ) : null}
+          {applicationSummary.stale > 0 ? (
+            <Badge variant="light" color="orange">
+              {applicationSummary.stale} stale
+            </Badge>
+          ) : null}
+        </Group>
+
+        {partialOfferWindow ? (
+          <Alert color="yellow" mb="sm" title="Partial offer window">
+            Loaded the first {offers.length} of {estimatedMatchingOffers} matching offer rows for
+            this view. Narrow the filters if you need an exact grouped application count.
+          </Alert>
+        ) : null}
+
+        <Table withTableBorder>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Application</Table.Th>
+              <Table.Th>Devices</Table.Th>
+              <Table.Th>Ownership</Table.Th>
+              <Table.Th>Freshness</Table.Th>
+              <Table.Th>Version</Table.Th>
+              <Table.Th>Next step</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {offerSourceFilter === "windows_update" ? (
+              <Table.Tr>
+                <Table.Td colSpan={6}>
+                  <Text size="sm" c="dimmed">
+                    The applications view groups winget-backed software updates only. Switch the
+                    source filter back to `All sources` or `winget` to review application
+                    ownership.
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            ) : visibleApplicationRows.length === 0 ? (
+              <Table.Tr>
+                <Table.Td colSpan={6}>
+                  <Text size="sm" c="dimmed">
+                    No application rows match the current filters. Queue a scan to populate winget
+                    offers, or broaden the filters.
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            ) : (
+              visibleApplicationRows.map((row) => (
+                <Table.Tr key={row.key}>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Text size="sm" fw={600}>
+                        {row.name}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {row.offerCount} offer row{row.offerCount === 1 ? "" : "s"} across{" "}
+                        {row.deviceLabel}
+                      </Text>
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Text size="sm">{row.deviceLabel}</Text>
+                      <Text size="xs" c="dimmed">
+                        {row.rebootRequiredCount > 0
+                          ? `${row.rebootRequiredCount} require reboot`
+                          : "No reboot signal"}
+                      </Text>
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Badge variant="light" color={row.ownership.tone}>
+                        {row.ownership.label}
+                      </Badge>
+                      <Text size="xs" c="dimmed">
+                        {row.ownership.detail}
+                      </Text>
+                      {row.libraryHref ? (
+                        <Anchor size="xs" component={Link} to={row.libraryHref}>
+                          Library item
+                        </Anchor>
+                      ) : null}
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Badge variant="light" color={row.freshness.tone}>
+                        {row.freshness.label}
+                      </Badge>
+                      <Text size="xs" c="dimmed">
+                        {row.freshness.detail}
+                      </Text>
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td>{row.versionLabel}</Table.Td>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Text size="sm" fw={600}>
+                        {row.maintenanceLabel}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {row.maintenanceDetail}
+                      </Text>
+                    </Stack>
+                  </Table.Td>
+                </Table.Tr>
+              ))
+            )}
+          </Table.Tbody>
+        </Table>
+
+        {hasApplicationOverflow ? (
+          <Group justify="space-between" mt="sm">
+            <Text size="sm" c="dimmed">
+              Showing {visibleApplicationRows.length} of {filteredApplicationRows.length}{" "}
+              applications based on the current loaded offers.
+            </Text>
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() => setShowAllApplications((current) => !current)}
+            >
+              {showAllApplications
+                ? "Show fewer"
+                : `Show all ${filteredApplicationRows.length}`}
+            </Button>
+          </Group>
+        ) : null}
+      </Paper>
+
+      <Paper p="md" withBorder>
+        <Group justify="space-between" align="flex-end" mb="sm">
+          <div>
             <Title order={5}>Detected update offers</Title>
             <Text c="dimmed" size="sm">
-              Filter by source or device to inspect the exact update inventory returned by the last
-              scan.
+              Filter by source or device to inspect the exact cached provider rows returned by the
+              last scan. Use this table when you need device-level detail, Windows Update patches,
+              or raw evidence behind the grouped application view.
             </Text>
           </div>
           <Group align="flex-end">
@@ -521,6 +1170,8 @@ export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
               <Table.Th>Source</Table.Th>
               <Table.Th>Title</Table.Th>
               <Table.Th>Version</Table.Th>
+              <Table.Th>Ownership</Table.Th>
+              <Table.Th>Freshness</Table.Th>
               <Table.Th>Classification</Table.Th>
               <Table.Th>Reboot</Table.Th>
             </Table.Tr>
@@ -528,23 +1179,60 @@ export default function UpdatesPanel({ tenantId }: UpdatesPanelProps) {
           <Table.Tbody>
             {(offersQ.data ?? []).length === 0 ? (
               <Table.Tr>
-                <Table.Td colSpan={6}>
+                <Table.Td colSpan={8}>
                   <Text size="sm" c="dimmed">
                     No detected updates yet. Queue a scan to populate this view.
                   </Text>
                 </Table.Td>
               </Table.Tr>
             ) : (
-              (offersQ.data ?? []).map((row) => (
+              (offersQ.data ?? []).map((row) => {
+                const ownership = mapOfferOwnership(row);
+                const freshness = mapOfferFreshness(row);
+                const libraryItem =
+                  row.ownership_library_item_id &&
+                  softwareLibraryById.has(row.ownership_library_item_id)
+                    ? softwareLibraryById.get(row.ownership_library_item_id) ?? null
+                    : null;
+                const libraryHref = libraryItem
+                  ? buildSoftwareLibraryItemHref(libraryItem)
+                  : null;
+
+                return (
                 <Table.Tr key={row.id}>
                   <Table.Td>{row.device_id}</Table.Td>
                   <Table.Td>{prettySource(row.source)}</Table.Td>
                   <Table.Td>{row.title}</Table.Td>
                   <Table.Td>{row.available_version || row.current_version || "—"}</Table.Td>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Badge variant="light" color={ownership.tone}>
+                        {ownership.label}
+                      </Badge>
+                      <Text size="xs" c="dimmed">
+                        {ownership.detail}
+                      </Text>
+                      {libraryHref ? (
+                        <Anchor size="xs" component={Link} to={libraryHref}>
+                          Library item
+                        </Anchor>
+                      ) : null}
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <Stack gap={2}>
+                      <Badge variant="light" color={freshness.tone}>
+                        {freshness.label}
+                      </Badge>
+                      <Text size="xs" c="dimmed">
+                        {freshness.detail}
+                      </Text>
+                    </Stack>
+                  </Table.Td>
                   <Table.Td>{row.classification || "—"}</Table.Td>
                   <Table.Td>{row.reboot_required ? "Yes" : "No"}</Table.Td>
                 </Table.Tr>
-              ))
+                )})
             )}
           </Table.Tbody>
         </Table>

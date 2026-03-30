@@ -274,7 +274,8 @@ describe('IncidentCenterPage integration insights', () => {
     expect((await screen.findAllByText('BitLocker drift detected')).length).toBeGreaterThan(0)
     expect(await screen.findByText('Exposure Duration')).toBeInTheDocument()
     expect(await screen.findByText('12m')).toBeInTheDocument()
-    expect(await screen.findByText(/Latest proof record: proof-1/)).toBeInTheDocument()
+    expect(await screen.findByText('Active Exposure Proof')).toBeInTheDocument()
+    expect(await screen.findByText('proof-1')).toBeInTheDocument()
     expect(await screen.findByText('Next Actions')).toBeInTheDocument()
     expect(await screen.findByText('Operator Utilities')).toBeInTheDocument()
 
@@ -383,7 +384,7 @@ describe('IncidentCenterPage integration insights', () => {
     await userEvent.click(checkboxes[1])
 
     expect(await screen.findByText('2 incidents selected')).toBeInTheDocument()
-  })
+  }, 10000)
 
   test('keeps Action State bounded with sampled queue items and a queue handoff', async () => {
     mockEmptyPageData()

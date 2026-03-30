@@ -51,6 +51,289 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260328-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-28 19:27 UTC`
+- Reported by: `live route review`
+- Owner: `codex`
+- Area: `ui / operations information architecture`
+- Environment: `local + DB Check route inspection`
+
+#### Symptoms
+- The expanded app-centric maintenance workflow was implemented in `ui/src/components/admin/UpdatesPanel.tsx`, but the live operations route does not render that component.
+- `/ops/operations` renders `OperationsPanel`, and `/ops/maintenance` currently redirects to `/ops/operations`.
+- Result: the broader applications-first workflow is not visible on the actual operator route even though the implementation exists in the repo.
+
+#### Reproduction
+1. Open `ui/src/pages/ops/OpsOperationsPage.tsx`.
+2. Observe that it renders `OperationsPanel`, not `MaintenancePanel`.
+3. Open `ui/src/App.tsx`.
+4. Observe that `/ops/maintenance` redirects to `/ops/operations`.
+5. Inspect `OperationsPanel`: it still shows the raw detected-offer table without the new applications-first workflow.
+
+#### Evidence
+- `ui/src/pages/ops/OpsOperationsPage.tsx`
+- `ui/src/App.tsx`
+- `ui/src/components/admin/OperationsPanel.tsx`
+- `ui/src/components/admin/UpdatesPanel.tsx`
+
+#### Impact
+- The intended update-management expansion is effectively hidden from the live ops route.
+- DB Check validation against `/ops/operations` would not exercise the new workflow.
+- Operators stay on the older raw-offers-first experience in the page they actually use.
+
+#### Root Cause
+- The expansion targeted a legacy maintenance component without first verifying which routed surface currently owns live tenant operations.
+- The current IA split left `OperationsPanel` as the active route while `MaintenancePanel` remained implemented but not routed.
+
+#### Resolution
+- Ported the applications-first ownership/freshness workflow into `ui/src/components/admin/OperationsPanel.tsx`, which is the actual component rendered by `/ops/operations`.
+- Added dedicated regression coverage in `ui/src/components/admin/OperationsPanel.test.tsx` so the live route now has explicit tests for grouped applications, library drill-through, and bounded disclosure.
+- Kept `ui/src/components/admin/UpdatesPanel.tsx` intact, but stopped treating it as the live-facing proof point for this expansion.
+
+#### Verification
+- `cd /opt/baseliner/ui && npx vitest run src/components/admin/OperationsPanel.test.tsx --reporter=basic`
+- `cd /opt/baseliner/ui && npm run build`
+
+---
+
+### BUG-20260327-010
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-27`
+- Reported by: `code review`
+- Owner: `codex`
+- Area: `agent / update install`
+
+#### Symptoms
+- `winget upgrade --all` runs unconditionally when `update_install` targets the winget source, regardless of the `windows_classifications` filter in the command payload or the active `UpdateApproval`.
+- An operator who approves `security` updates only and queues a scoped install still gets every available winget upgrade applied.
+
+#### Reproduction
+1. Set `UpdateApproval` for a tenant to `sources=["winget"]`, `windows_classifications=["security"]`.
+2. Queue `POST /api/v1/admin/updates/install` with `sources=["winget"]`, `windows_classifications=["security"]`.
+3. The agent runs `winget upgrade --all --silent` with no classification filter — all upgrades install.
+
+#### Evidence
+- `agent/src/baseliner_agent/device_commands.py`: winget install path runs `winget upgrade --all` unconditionally.
+- Winget offer records are stored with `classification = "software"` hardcoded, not `security` or `quality`, so the classification intersection has no winget-side input to filter on.
+- The Windows Update install path correctly builds a filtered update collection from the classification list; the winget path has no equivalent.
+
+#### Impact
+- Classification-based approval gating is bypassed for all winget-sourced updates.
+- Compliance claims based on "only security updates were applied" cannot be made for winget.
+- Operators have no mechanism to stage winget patches by classification or hold quality updates while applying security ones.
+
+#### Root Cause
+- `winget upgrade --all` does not expose a classification filter, and the agent implementation does not attempt offer-level filtering before running the upgrade.
+- Offer records store `classification = "software"` as a hardcoded constant, providing no server-side input for a filter even if one were implemented.
+
+#### Resolution
+- Not yet fixed.
+- Requires agent-side changes: either filter detected offers before install and run targeted per-package installs, or model the winget classification split differently (e.g., map to a separate approval scope).
+
+#### Verification
+- Pending.
+
+---
+
+### BUG-20260327-009
+
+- Status: `triaged`
+- Severity: `S4`
+- First seen: `2026-03-27`
+- Reported by: `code review`
+- Owner: `codex`
+- Area: `agent / update scan`
+
+#### Symptoms
+- Windows Update offers are classified as `security` or `quality` based on whether the category name or update title contains the string `"security"` (case-insensitive).
+- There is no use of `MsrcSeverity`, update category GUIDs, or any structured provider field for classification.
+
+#### Reproduction
+1. Queue `update_scan` with `sources=["windows_update"]`.
+2. Inspect stored `DeviceUpdateOffer.classification` values.
+3. A critical CVE fix with a generic title will classify as `quality`; a non-security update with "security" in its title will classify as `security`.
+
+#### Evidence
+- `agent/src/baseliner_agent/device_commands.py`: WU offer construction classifies via substring match on category name and title.
+- `MsrcSeverity` is available in the `raw` payload but not used for classification.
+
+#### Impact
+- Security/quality split for Windows Update is unreliable for compliance claims.
+- An operator filtering by `security` classification may miss critical CVEs with generic titles, or include irrelevant updates.
+- Moderate: most real security updates do carry "security" in their category names, but edge cases exist.
+
+#### Root Cause
+- Initial implementation used a simple heuristic rather than structured WU metadata.
+
+#### Resolution
+- Not yet fixed.
+- Should use `MsrcSeverity` (Critical/Important/Moderate/Low) and Windows Update category GUIDs as the primary classification signal, with the string heuristic as a fallback only.
+
+#### Verification
+- Pending.
+
+---
+
+### BUG-20260327-008
+
+- Status: `triaged`
+- Severity: `S4`
+- First seen: `2026-03-27`
+- Reported by: `code review`
+- Owner: `codex`
+- Area: `agent / update scan`
+
+#### Symptoms
+- `DeviceUpdateOffer.current_version` and `available_version` are `null` for all Windows Update offers.
+- The offer table in Device Detail renders empty version columns for every WU row.
+
+#### Reproduction
+1. Queue `update_scan` with `sources=["windows_update"]`.
+2. Inspect stored offers: `current_version` and `available_version` are `null`.
+
+#### Evidence
+- `agent/src/baseliner_agent/device_commands.py`: WU offer construction does not set version fields; they default to `null`.
+- The Windows Update COM API does not expose package version strings in the same way winget does, so this is a known platform constraint rather than a simple oversight.
+
+#### Impact
+- Version evidence is missing from all Windows Update patch records.
+- Compliance reporting that depends on version-before/version-after cannot be produced for WU patches.
+- Low severity today because version columns are decorative in the current UI, but becomes S3 if version evidence is required for audit output.
+
+#### Root Cause
+- The Windows Update COM API (`IUpdate`) does not expose installed vs. available version strings; only KB identifiers and titles are reliably available.
+
+#### Resolution
+- Not yet fixed.
+- Possible mitigations: populate version from KB metadata lookup, or mark version fields explicitly as `"n/a"` rather than null to make the gap visible rather than ambiguous.
+
+#### Verification
+- Pending.
+
+---
+
+### BUG-20260327-007
+
+- Status: `triaged`
+- Severity: `S4`
+- First seen: `2026-03-27`
+- Reported by: `code review`
+- Owner: `codex`
+- Area: `agent / update scan and install`
+
+#### Symptoms
+- `DeviceUpdateOffer.reboot_required` is always `false` for winget-sourced offers, even for packages that require a reboot.
+- The command-level reboot flag (checked via winget exit codes `3010` and `1641`) is set correctly, but individual offer rows in the post-install re-scan are not updated to reflect per-offer reboot requirements.
+
+#### Reproduction
+1. Run `update_install` with `sources=["winget"]` against a device with packages that require reboot.
+2. Inspect command output: command-level `reboot_required = true` is set.
+3. Inspect stored `DeviceUpdateOffer` rows: `reboot_required = false` for all winget offers.
+
+#### Evidence
+- `agent/src/baseliner_agent/device_commands.py`: winget offer construction hardcodes `reboot_required = false`.
+- Exit code checks (`3010`, `1641`) update the command payload but not individual offer records.
+
+#### Impact
+- Per-offer reboot state is inaccurate for winget. The device-level reboot signal from the command payload is still correct.
+- An operator viewing the offer table sees no reboot indicator even when a winget install requires one.
+
+#### Root Cause
+- Winget does not expose per-package reboot requirements in its output; the reboot signal is only available as a process exit code after the bulk upgrade run.
+
+#### Resolution
+- Not yet fixed.
+- Practical fix: propagate the command-level `reboot_required` flag to all winget offer rows in the post-install re-scan when the flag is true, since attributing reboot to specific packages is not possible from winget's output.
+
+#### Verification
+- Pending.
+
+---
+
+### BUG-20260327-006
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-27`
+- Reported by: `code review`
+- Owner: `codex`
+- Area: `server / update summary API`
+
+#### Symptoms
+- `GET /api/v1/admin/updates/summary` returns offer counts by source but no staleness dimension.
+- An operator looking at "47 updates available" in the summary panel has no signal for whether those offers are from today's scan or from three weeks ago.
+- Freshness labels exist on Device Detail offer rows but have no fleet-level equivalent.
+
+#### Reproduction
+1. Allow a tenant's update scan schedule to lapse for several days.
+2. Call `GET /api/v1/admin/updates/summary`.
+3. The response shows offer counts with no indication that the underlying offer cache is stale.
+
+#### Evidence
+- `server/src/baseliner_server/services/updates.py`: `summarize_updates()` aggregates offer counts with no age or timestamp dimension.
+- `docs/reference/update-patch-management-spec.md`: documented under `summarize_updates() has no freshness dimension`.
+
+#### Impact
+- Operators cannot use the summary panel to identify a fleet-wide stale-scan condition.
+- Compliance reviewers cannot distinguish "we have updates available" from "we haven't checked in two weeks."
+- Blocks the ability to surface an SLA-based patch-posture signal at fleet scope.
+
+#### Root Cause
+- Summary was built as a count aggregation only; staleness metrics were never added.
+
+#### Resolution
+- Not yet fixed.
+- Tracked in `TODO.md` as part of `Move update ownership and freshness enrichment into the update APIs`.
+- Planned: add `stale_offer_count`, `stale_device_count` to the summary response.
+
+#### Verification
+- Pending.
+
+---
+
+### BUG-20260327-005
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-27 19:55 UTC`
+- Last updated: `2026-03-27`
+- Reported by: `spec/code review`
+- Owner: `codex`
+- Area: `tenant API + UI / update ownership`
+- Environment: `local`
+
+#### Symptoms
+- Update-offer ownership and freshness were computed only in the React page.
+- The offers API returned only raw timestamps with no freshness or ownership fields.
+- Non-UI consumers received no enrichment; the UI was fragile under partial-query failure.
+
+#### Root Cause
+- Freshness classification and ownership resolution were added as a frontend-first slice with no corresponding API contract change.
+
+#### Resolution
+- `GET /api/v1/admin/updates/offers` now returns `freshness_state`, `freshness_age_hours`, `ownership_state`, `ownership_library_item_id`, `ownership_library_item_name` on every offer row.
+- For device-scoped calls, ownership is resolved via the effective policy snapshot (using the existing cache path) plus a library item lookup.
+- For fleet-scoped calls, ownership is resolved via library lookup only (policy lookup skipped — too expensive per-device at fleet scope).
+- `GET /api/v1/admin/updates/summary` now returns `stale_offer_count`, `stale_device_count`, `aging_offer_count`.
+- `DeviceDetailPage` now consumes server-provided fields as primary, with the existing client-side join as fallback for null/missing server fields only.
+- Code changes:
+  - `server/src/baseliner_server/schemas/updates.py`
+  - `server/src/baseliner_server/services/updates.py` (`compute_offer_freshness`, `build_library_winget_lookup`, `extract_policy_winget_ids`, `enrich_offer_record`, staleness metrics in `summarize_updates`)
+  - `server/src/baseliner_server/api/v1/admin/updates.py` (`list_update_offers` enrichment, `_offer_record` signature)
+  - `ui/src/lib/adminApi.ts` (interface fields)
+  - `ui/src/pages/DeviceDetailPage.tsx` (`mapServerFreshnessToMeta`, `mapServerOwnershipToMeta`, updated `enrichedUpdateOffers` memo)
+
+#### Verification
+- Server: `BASELINER_ENV=test python3 -m pytest server/tests/test_updates_api.py -x -q` — 11 passed (3 new tests covering enrichment and staleness metrics)
+- UI unit: `cd /opt/baseliner/ui && npx vitest run src/pages/DeviceDetailPage.test.ts --reporter=basic` — 18 passed
+- UI build: `npm --prefix /opt/baseliner/ui run build` — clean
+- UI visual: `cd /opt/baseliner/ui && npx playwright test e2e/device-detail.visual.spec.ts --config playwright.config.ts` — 1 passed
+
 ### BUG-20260321-001
 
 - Status: `triaged`
@@ -3577,6 +3860,247 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260327-011
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-27 21:24 UTC`
+- Last updated: `2026-03-27 21:59 UTC`
+- Reported by: `live DB Check rollout validation`
+- Owner: `codex`
+- Area: `updates API / offer freshness enrichment`
+- Environment: `DB Check tenant`, `GET /api/v1/admin/updates/offers`
+
+#### Symptoms
+- After the first app-centric Device Detail rollout, the live tenant updates API returned `500 Internal Server Error` for device-scoped offer queries.
+- After the initial fallback fix, the API stopped failing but still marked fresh offers as `stale` because mixed timezone datetimes were falling into the freshness exception path.
+
+#### Reproduction
+1. Deploy the app-centric Device Detail workflow to DB Check.
+2. Call:
+   - `GET /api/v1/admin/updates/offers?device_id=8a587fe2-0f87-46f5-a6cd-1fdd3bddbca4`
+3. Observe either:
+   - `500 Internal Server Error` before the initial fallback fix
+   - or `freshness_state = "stale"` with `freshness_age_hours = null` for newly detected offers after the fallback-only fix
+
+#### Evidence
+- Live request against tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` initially returned:
+  - `HTTP 500`
+- API logs showed:
+  - `ValueError: Out of range float values are not JSON compliant: inf`
+- Subsequent live response showed recent offers like:
+  - `detected_at: 2026-03-27T21:32:54.761020Z`
+  - `freshness_state: "stale"`
+  - `freshness_age_hours: null`
+- Root cause path:
+  - `server/src/baseliner_server/services/updates.py`
+  - `compute_offer_freshness(...)`
+
+#### Impact
+- The new device-level application workflow could not be trusted on real tenant data:
+  - first because the offers API failed
+  - then because fresh offers were mislabeled as stale
+
+#### Root Cause
+- The fallback path for bad or legacy `detected_at` values returned `float("inf")`, which Starlette's JSON renderer rejects.
+- Separately, live Postgres returned timezone-aware `detected_at` values while `utcnow()` is timezone-naive, so subtracting them raised an exception and forced the stale fallback even for recent offers.
+
+#### Resolution
+- Changed the invalid-timestamp fallback freshness age from `float("inf")` to `null`.
+- Normalized both `now` and `detected_at` to UTC-naive datetimes before age calculation so mixed aware/naive inputs no longer fall into the fallback path.
+- Added regression tests for:
+  - invalid legacy timestamps
+  - mixed timezone-aware and timezone-naive datetimes
+
+#### Verification
+- Local regression:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_updates_api.py` -> `13 passed`
+- Live DB Check verification after rollout `be053b91`:
+  - `GET /api/v1/admin/updates/offers?device_id=1a043866-3c79-4bd7-9a80-641ee4e52a0b` -> recent offers now return `fresh`, `freshness_age_hours: 0.44`
+  - `GET /api/v1/admin/updates/offers?device_id=8a587fe2-0f87-46f5-a6cd-1fdd3bddbca4` -> recent offers now return `fresh`, `freshness_age_hours: 0.44`
+  - tenant UI captures:
+    - `/opt/baseliner/.artifacts/ui-audit-live/update-management-2026-03-27-fixed/desktop-b0l3e30-updates-full.png`
+    - `/opt/baseliner/.artifacts/ui-audit-live/update-management-2026-03-27-fixed/desktop-ftvvo4a-updates-full.png`
+
+### BUG-20260327-012
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-27 21:39 UTC`
+- Last updated: `2026-03-27 21:59 UTC`
+- Reported by: `live DB Check validation`
+- Owner: `codex`
+- Area: `Device Detail / app-centric update workflow`
+- Environment: `DB Check tenant`, device detail `Updates` tab
+
+#### Symptoms
+- The new app-centric `Applications` table rendered the full installed-software set inline with no paging or disclosure limit.
+- On heavier devices, the page became vertically unbounded even though the detected-offer table was already bounded.
+
+#### Reproduction
+1. Open tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`.
+2. Navigate to `/devices/8a587fe2-0f87-46f5-a6cd-1fdd3bddbca4?tab=updates`.
+3. Before the fix, observe the `Applications` section showed `209 apps` and rendered the full list inline.
+
+#### Evidence
+- Pre-fix live capture:
+  - `/opt/baseliner/.artifacts/ui-audit-live/update-management-2026-03-27/desktop-ftvvo4a-updates-full.png`
+- Post-fix live capture:
+  - `/opt/baseliner/.artifacts/ui-audit-live/update-management-2026-03-27-fixed/desktop-ftvvo4a-updates-full.png`
+- Post-fix live page text now shows:
+  - `Showing the first 12 of 209 applications`
+  - `Show all 209`
+
+#### Impact
+- The operator got the right application model, but the page became hard to scan on real tenants with large inventories.
+
+#### Root Cause
+- `applicationWorkflowRows` were rendered in full with search only; there was no disclosure limit, paging, or virtualization for the unified application table.
+
+#### Resolution
+- Device Detail now defaults to the first 12 application rows with explicit `Show all` / `Show fewer` controls.
+- When a search query is active, the full filtered result set still renders so operators can search directly instead of paging blindly.
+- Added regression coverage for the bounded-row helper behavior.
+
+#### Verification
+- Local regression:
+  - `cd /opt/baseliner/ui && npx vitest run src/pages/DeviceDetailPage.test.ts --reporter=basic` -> `24 passed`
+  - `cd /opt/baseliner/ui && npx playwright test e2e/device-detail.visual.spec.ts --config playwright.config.ts` -> `1 passed`
+- Live DB Check verification after rollout `be053b91`:
+  - `/opt/baseliner/.artifacts/ui-audit-live/update-management-2026-03-27-fixed/desktop-b0l3e30-summary.txt` shows `Showing the first 12 of 63 applications` and `Show all 63`
+  - `/opt/baseliner/.artifacts/ui-audit-live/update-management-2026-03-27-fixed/desktop-ftvvo4a-summary.txt` shows `Showing the first 12 of 209 applications` and `Show all 209`
+
+### BUG-20260327-004
+
+- Status: `resolved`
+- Severity: `S4`
+- First seen: `2026-03-27 19:48 UTC`
+- Last updated: `2026-03-27 20:05 UTC`
+- Reported by: `spec/code review`
+- Owner: `codex`
+- Area: `tenant UI / Device Detail updates table`
+- Environment: `local` (`Device Detail updates workflow`)
+
+#### Symptoms
+- The Device Detail update-offer table rendered only the first 8 cached offers.
+- The summary counts above the table were computed against the full offer set, so the UI could claim more stale or managed offers than the table actually showed.
+- There was no pagination, load-more control, or explicit truncation handoff.
+
+#### Reproduction
+1. Open a device that has more than 8 cached update offers.
+2. Navigate to `Device Detail -> Updates`.
+3. Observe that the summary counts reflect the full result set.
+4. Observe that the table only renders 8 rows with no way to inspect the remaining offers.
+
+#### Evidence
+- Code inspection before fix:
+  - `ui/src/pages/DeviceDetailPage.tsx` sliced enriched offers to 8 before rendering the table.
+- Post-fix behavior:
+  - the page now renders an explicit `Show all N` control and can expand to the full cached offer set.
+- Playwright regression:
+  - `ui/e2e/device-detail.visual.spec.ts` now stubs 10 offers and asserts the `Show all 10` control is visible.
+
+#### Impact
+- Operators could not inspect the full cached-offer set from the page that is supposed to be the device-level update workspace.
+- Summary-to-detail mismatch undermined trust in the ownership/freshness slice.
+
+#### Root Cause
+- The first ownership/freshness pass reused the existing bounded table pattern but did not add overflow controls.
+
+#### Resolution
+- Code changes:
+  - `ui/src/pages/DeviceDetailPage.tsx`
+    - add explicit `Show all` / `Show fewer` overflow handling for cached offers
+    - keep the visible-row count explicit in the table header/footer
+  - `ui/e2e/device-detail.visual.spec.ts`
+    - add an updates-tab fixture with 10 offers and assert the overflow control is present
+- Ops changes:
+  - None. Local UI/test change only.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npx vitest run src/pages/DeviceDetailPage.test.ts --reporter=basic`
+  - `cd /opt/baseliner/ui && npx playwright test e2e/device-detail.visual.spec.ts --config playwright.config.ts`
+  - `npm --prefix /opt/baseliner/ui run build`
+- Manual:
+  - Device Detail `Updates` now exposes the full cached-offer set through an explicit overflow control.
+- Result: `pass`
+
+#### Follow-ups
+- None.
+
+### BUG-20260327-003
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-27 18:42 UTC`
+- Last updated: `2026-03-27 19:03 UTC`
+- Reported by: `operator review`
+- Owner: `codex`
+- Area: `Reports UI / baseline pack gating`
+- Environment: `tenant admin UI`, `Reports`
+
+#### Symptoms
+- The Reports page silently bound itself to the first available baseline pack.
+- Operators in audit or pre-baseline workflows could not review ops and inventory reports without implicitly selecting a compliance pack.
+- Compliance-specific screens and export creation did not explain that a baseline pack was only required for compliance posture generation, not for all report views.
+
+#### Reproduction
+1. Open `Reports` for a tenant that has baseline packs available.
+2. Do not intentionally choose a baseline pack.
+3. Observe that the page auto-selects the first pack and requests summary/export data as if a compliance pack had already been chosen.
+4. Try to use the page in an audit-mode workflow before a baseline pack is applied.
+
+#### Evidence
+- Code inspection before the fix:
+  - `ui/src/pages/ReportsPage.tsx`
+    - `selectedBaseline` defaulted to `baselinePackId || baselineOptions[0]?.value || ''`
+    - preset application only updated `baselinePackId` when a preset supplied one, which could leave an old pack selected
+- Existing backend behavior already supported optional baseline packs for summary and export listing:
+  - `server/src/baseliner_server/api/v1/compliance.py`
+    - dashboard summary only computes compliance posture sections when `baseline_pack_id` is present
+    - export list accepts `baseline_pack_id` as optional
+- Updated local verification confirms the intended no-pack flow:
+  - `ui/src/pages/ReportsPage.test.tsx`
+  - `ui/e2e/reports-center.visual.spec.ts`
+
+#### Impact
+- Operators could misread reports as baseline-scoped even when they had not chosen one.
+- Audit-mode and early onboarding workflows were higher friction than necessary because ops and inventory reporting appeared gated by compliance setup.
+- Export generation requirements were unclear, which blurred the line between viewing historical exports and generating new compliance artifacts.
+
+#### Root Cause
+- The Reports page treated baseline selection as a default global filter instead of an explicit compliance-only dependency.
+- UI copy and control behavior did not distinguish between:
+  - reports that work without a baseline pack
+  - compliance posture views that require one
+  - export listing versus export creation
+
+#### Resolution
+- Updated `ui/src/pages/ReportsPage.tsx` so:
+  - baseline selection stays empty until the operator chooses a pack or a preset provides one
+  - preset application clears stale baseline selection when the preset does not include a pack
+  - the baseline filter is clearable and explicitly marked optional for ops and inventory reports
+  - `Compliance Posture` shows an explanatory empty state when no baseline pack is selected
+  - `Exports` keeps the export list visible without a baseline pack, while `Create export` remains disabled until a pack is chosen
+- Added regression coverage in:
+  - `ui/src/pages/ReportsPage.test.tsx`
+  - `ui/e2e/reports-center.visual.spec.ts`
+- Implementation record:
+  - `docs/status/reports-optional-baseline-2026-03-27.md`
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npx vitest run src/pages/ReportsPage.test.tsx --reporter=basic` -> `pass`
+  - `cd /opt/baseliner/ui && npx playwright test e2e/reports-center.visual.spec.ts --config playwright.config.ts` -> `pass`
+  - `npm --prefix /opt/baseliner/ui run build` -> `pass`
+- Manual:
+  - reviewed the updated report flows via the Playwright scenario:
+    - ops and inventory content render with no baseline pack selected
+    - `Compliance Posture` prompts for baseline selection instead of silently choosing one
+    - `Exports` shows existing artifacts and disables `Create export` until a pack is selected
+- Result: `pass`
 
 ### BUG-20260327-002
 

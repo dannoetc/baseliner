@@ -236,6 +236,12 @@ export interface DeviceUpdateOfferRecord {
   raw: Record<string, unknown>;
   detected_at: string;
   last_seen_at: string;
+  // Server-computed enrichment
+  freshness_state?: "fresh" | "aging" | "stale" | null;
+  freshness_age_hours?: number | null;
+  ownership_state?: "windows_update" | "managed_by_policy" | "library_managed" | "ad_hoc" | null;
+  ownership_library_item_id?: string | null;
+  ownership_library_item_name?: string | null;
 }
 
 export interface UpdateCommandHistoryRecord {
@@ -260,6 +266,9 @@ export interface UpdatesSummary {
   approved_scopes: number;
   paused_scopes: number;
   intune_open_insights: number;
+  stale_offer_count: number;
+  stale_device_count: number;
+  aging_offer_count: number;
 }
 
 export interface TenantOidcSettings {

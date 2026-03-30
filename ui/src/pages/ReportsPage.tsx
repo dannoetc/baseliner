@@ -173,7 +173,7 @@ export default function ReportsPage() {
     [policiesQ.data]
   )
 
-  const selectedBaseline = baselinePackId || baselineOptions[0]?.value || ''
+  const selectedBaseline = baselinePackId
 
   const summaryQ = useQuery({
     queryKey: ['reports', 'summary', tenantId, windowDays, selectedBaseline, framework, severity],
@@ -479,7 +479,7 @@ export default function ReportsPage() {
       setWindowDays(String(nextWindow) as WindowDays)
     }
     const nextBaseline = readString(filters, 'baseline_pack_id')
-    if (nextBaseline) setBaselinePackId(nextBaseline)
+    setBaselinePackId(nextBaseline || '')
     const nextFramework = readString(filters, 'framework')
     setFramework(nextFramework || null)
     const nextSeverity = readString(filters, 'severity')
@@ -1083,7 +1083,16 @@ export default function ReportsPage() {
 
   const renderCompliancePosture = () => (
     <Stack gap="md">
-      {complianceLoading ? (
+      {!selectedBaseline ? (
+        <Card withBorder radius="lg" className={classes.panelCard}>
+          <Stack gap="xs">
+            <Text fw={700}>Select a baseline pack to view compliance posture</Text>
+            <Text size="sm" c="dimmed">
+              Ops and inventory reports work without a baseline pack. Choose a pack only when you want compliance scorecards, posture trends, or waiver aging.
+            </Text>
+          </Stack>
+        </Card>
+      ) : complianceLoading ? (
         <Group justify="center" py="md"><Loader size="sm" /></Group>
       ) : (
         <>
@@ -1173,6 +1182,16 @@ export default function ReportsPage() {
 
   const renderExports = () => (
     <Stack gap="md">
+      {!selectedBaseline ? (
+        <Card withBorder radius="lg" className={classes.panelCard}>
+          <Stack gap="xs">
+            <Text fw={700}>Select a baseline pack to create compliance exports</Text>
+            <Text size="sm" c="dimmed">
+              You can still review existing exports across all baseline packs. Pick a pack when you want to generate a new compliance export.
+            </Text>
+          </Stack>
+        </Card>
+      ) : null}
       <Card withBorder radius="lg" className={classes.panelCard}>
         <Group justify="space-between" align="center">
           <Stack gap={2}>
@@ -1320,7 +1339,8 @@ export default function ReportsPage() {
             value={selectedBaseline}
             onChange={(value) => setBaselinePackId(value || '')}
             searchable
-            placeholder="Select baseline"
+            clearable
+            placeholder="Optional for ops and inventory reports"
           />
           <Select
             label="Framework"

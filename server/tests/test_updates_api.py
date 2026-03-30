@@ -14,12 +14,17 @@ from baseliner_server.db.models import (
     DeviceCommand,
     DeviceCommandStatus,
     DeviceCommandType,
+    DeviceUpdateOffer,
+    SoftwareLibraryItem,
+    SoftwareLibraryScope,
+    SoftwareSourceType,
     TenantIntegrationConnection,
     TenantIntegrationInsight,
     UpdateApproval,
 )
 from baseliner_server.services.integration_sync import enqueue_sync_job, process_pending_sync_jobs
 from baseliner_server.services.remediation_automation import process_due_automation_schedules
+from baseliner_server.services.updates import compute_offer_freshness
 from sqlalchemy import select
 
 
@@ -187,6 +192,21 @@ def test_complete_update_scan_persists_offers(client, db, admin_headers):
     assert history.status_code == 200, history.text
     assert history.json()[0]["lifecycle_state"] == "scan_succeeded"
     assert history.json()[0]["summary"] == "available=1, installed=0, failed=0, remaining=1"
+
+
+def test_compute_offer_freshness_handles_mixed_timezone_datetimes():
+    state, age_hours = compute_offer_freshness(
+        datetime(2026, 3, 27, 21, 32, 54, 761020, tzinfo=timezone.utc),
+        datetime(2026, 3, 27, 21, 39, 54, 761020),
+    )
+    assert state == "fresh"
+    assert age_hours == 0.12
+
+
+def test_compute_offer_freshness_handles_legacy_invalid_timestamp():
+    state, age_hours = compute_offer_freshness("legacy-invalid", utcnow())
+    assert state == "stale"
+    assert age_hours is None
 
 
 def test_scheduler_update_install_requires_approval(db):
@@ -404,3 +424,149 @@ def test_microsoft365_sync_emits_update_insights(db, monkeypatch):
         "microsoft365:intune-update-posture:managed-device-1",
         "microsoft365:intune-update-rings:missing",
     }
+
+
+def test_offers_api_returns_freshness_and_ownership_enrichment(client, db, admin_headers):
+    """Offers endpoint returns server-computed freshness and ownership fields."""
+    device = _create_device(db)
+
+    # Library item that matches the winget offer
+    library_item = SoftwareLibraryItem(
+        tenant_id=DEFAULT_TENANT_ID,
+        name="Notepad++",
+        source_type=SoftwareSourceType.winget,
+        scope=SoftwareLibraryScope.local,
+        winget_id="Notepad++.Notepad++",
+        active=True,
+    )
+    db.add(library_item)
+    db.commit()
+
+    # Fresh winget offer matching the library item
+    fresh_offer = DeviceUpdateOffer(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        source="winget",
+        update_key="Notepad++.Notepad++",
+        title="Notepad++",
+        classification="software",
+        kb_ids_json=[],
+        reboot_required=False,
+        status="available",
+        raw={},
+        detected_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    # Stale windows_update offer
+    stale_offer = DeviceUpdateOffer(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        source="windows_update",
+        update_key="kb5031356",
+        title="2023-09 Cumulative Update",
+        classification="quality",
+        kb_ids_json=["KB5031356"],
+        reboot_required=True,
+        status="available",
+        raw={},
+        detected_at=utcnow() - timedelta(hours=96),
+        last_seen_at=utcnow() - timedelta(hours=96),
+    )
+    db.add_all([fresh_offer, stale_offer])
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/updates/offers?device_id={device.id}",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    rows = {r["source"]: r for r in resp.json()}
+
+    # Freshness: winget offer just created → fresh
+    winget_row = rows["winget"]
+    assert winget_row["freshness_state"] == "fresh"
+    assert winget_row["freshness_age_hours"] is not None
+    assert winget_row["freshness_age_hours"] < 24.0
+
+    # Ownership: matches library item, no policy assignment on this device → library_managed
+    assert winget_row["ownership_state"] == "library_managed"
+    assert winget_row["ownership_library_item_id"] == str(library_item.id)
+    assert winget_row["ownership_library_item_name"] == "Notepad++"
+
+    # Freshness: windows_update offer is 96 hours old → stale
+    wu_row = rows["windows_update"]
+    assert wu_row["freshness_state"] == "stale"
+    assert wu_row["freshness_age_hours"] is not None
+    assert wu_row["freshness_age_hours"] >= 72.0
+
+    # Ownership: windows_update source → windows_update ownership
+    assert wu_row["ownership_state"] == "windows_update"
+    assert wu_row["ownership_library_item_id"] is None
+
+
+def test_offers_api_ad_hoc_for_unmanaged_winget(client, db, admin_headers):
+    """Winget offer with no library or policy match returns ad_hoc ownership."""
+    device = _create_device(db)
+
+    offer = DeviceUpdateOffer(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        source="winget",
+        update_key="SomePublisher.SomeTool",
+        title="Some Tool",
+        classification="software",
+        kb_ids_json=[],
+        reboot_required=False,
+        status="available",
+        raw={},
+        detected_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(offer)
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/updates/offers?device_id={device.id}",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    row = resp.json()[0]
+    assert row["ownership_state"] == "ad_hoc"
+    assert row["ownership_library_item_id"] is None
+
+
+def test_summary_includes_staleness_metrics(client, db, admin_headers):
+    """Updates summary returns stale_offer_count, stale_device_count, aging_offer_count."""
+    device = _create_device(db)
+
+    # Fresh offer
+    db.add(DeviceUpdateOffer(
+        tenant_id=DEFAULT_TENANT_ID, device_id=device.id, source="winget",
+        update_key="fresh-pkg", title="Fresh", classification="software",
+        kb_ids_json=[], reboot_required=False, status="available", raw={},
+        detected_at=utcnow(), last_seen_at=utcnow(),
+    ))
+    # Aging offer (30 hours old)
+    db.add(DeviceUpdateOffer(
+        tenant_id=DEFAULT_TENANT_ID, device_id=device.id, source="winget",
+        update_key="aging-pkg", title="Aging", classification="software",
+        kb_ids_json=[], reboot_required=False, status="available", raw={},
+        detected_at=utcnow() - timedelta(hours=30), last_seen_at=utcnow() - timedelta(hours=30),
+    ))
+    # Stale offer (80 hours old)
+    db.add(DeviceUpdateOffer(
+        tenant_id=DEFAULT_TENANT_ID, device_id=device.id, source="winget",
+        update_key="stale-pkg", title="Stale", classification="software",
+        kb_ids_json=[], reboot_required=False, status="available", raw={},
+        detected_at=utcnow() - timedelta(hours=80), last_seen_at=utcnow() - timedelta(hours=80),
+    ))
+    db.commit()
+
+    resp = client.get("/api/v1/admin/updates/summary", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    assert body["total_available"] == 3
+    assert body["stale_offer_count"] == 1
+    assert body["stale_device_count"] == 1
+    assert body["aging_offer_count"] == 1

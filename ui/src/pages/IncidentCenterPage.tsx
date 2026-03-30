@@ -1411,13 +1411,22 @@ export default function IncidentCenterPage() {
 
                       <Box className={classes.proofStrip}>
                         <Group justify="space-between" gap="sm" wrap="wrap">
-                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Latest Proof Record</Text>
+                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Active Exposure Proof</Text>
                         </Group>
-                        <Text ff="monospace" fw={600} size="sm" mt={6}>
-                          {selectedIncident.evidence.latest_proof_record_id
-                            ? `Latest proof record: ${selectedIncident.evidence.latest_proof_record_id}`
-                            : 'Latest proof record: —'}
-                        </Text>
+                        {selectedIncident.evidence.latest_proof_record_id ? (
+                          <Text ff="monospace" fw={600} size="sm" mt={6}>
+                            {selectedIncident.evidence.latest_proof_record_id}
+                          </Text>
+                        ) : (
+                          <Stack gap={2} mt={6}>
+                            <Text fw={600} size="sm">No active exposure</Text>
+                            <Text size="xs" c="gray.6">
+                              {(selectedIncident.evidence.proof_record_count ?? 0) > 0
+                                ? `${selectedIncident.evidence.proof_record_count} proof records exist, but none are linked to an open exposure.`
+                                : 'No proof records are available for this device yet.'}
+                            </Text>
+                          </Stack>
+                        )}
                       </Box>
 
                       <Group gap="xs" className={classes.quickLinkRow}>
@@ -1451,7 +1460,7 @@ export default function IncidentCenterPage() {
                         <Stack gap={2}>
                           <Text fw={700} size="sm">Next Actions</Text>
                           <Text size="sm" c="gray.6">
-                            Put the likely fix first, then close or acknowledge once the path is clear.
+                            Run the best available fix first. Resolve or acknowledge the incident after you confirm what happened.
                           </Text>
                         </Stack>
                         <Group gap="xs" wrap="wrap">
@@ -1488,7 +1497,7 @@ export default function IncidentCenterPage() {
                       </Group>
 
                       {(detail?.recommendations || []).length === 0 ? (
-                        <Text size="sm" c="dimmed">No automated remediations available.</Text>
+                        <Text size="sm" c="dimmed">No remediation recommendations are available for this incident.</Text>
                       ) : (
                         <Stack gap="xs">
                           {detail?.recommendations?.map((row) => (
@@ -2035,7 +2044,7 @@ export default function IncidentCenterPage() {
                 <Badge variant="light" color="orange">{queueByStatus.pending.length}</Badge>
               </Group>
               <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
-                Approval cards now show the action, target, and requestor so the operator knows what will run before approving it.
+                Review the requested action, target, and requestor before approving it.
               </Text>
               <Stack gap="xs">
                 {queueByStatus.pending.length === 0 ? (
@@ -2121,7 +2130,7 @@ export default function IncidentCenterPage() {
                 <Badge variant="light" color="green">{queueByStatus.approved.length}</Badge>
               </Group>
               <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
-                Running work stays visible, but tighter than the pending lane.
+                Track work that is already approved or currently running.
               </Text>
               <ScrollArea h={420}>
                 <Stack gap="xs">
@@ -2163,7 +2172,7 @@ export default function IncidentCenterPage() {
                 <Badge variant="light" color="gray">{queueByStatus.rejected.length}</Badge>
               </Group>
               <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
-                Archived decisions are intentionally compressed.
+                Keep recent closed items visible for quick reference.
               </Text>
               <ScrollArea h={420}>
                 <Stack gap="xs" className={classes.archiveList}>

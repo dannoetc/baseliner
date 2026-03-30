@@ -117,6 +117,15 @@ Status: `dbcheck_deployed_verified`
     - `POST /api/v1/admin/feed/sync-now -> http 500`
   - this warning did not block the image rollout or the live Incident Center verification
 
+## Copy Cleanup Follow-up
+
+- Clarified operator-facing copy on the triage and queue surfaces without changing workflow logic.
+- Updated labels/text:
+  - `Latest Proof Record` -> `Active Exposure Proof`
+  - empty proof state now distinguishes `No active exposure` from `No proof records are available for this device yet.`
+  - `Next Actions` guidance now uses direct operator language instead of shorthand
+  - queue helper text now explains approval, running, and closed lanes in literal terms
+
 ## Accepted Direction
 
 - Treat `Action State` as a bounded support rail, not a full queue inspector.
