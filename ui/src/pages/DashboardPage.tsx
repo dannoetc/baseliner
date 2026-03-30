@@ -224,8 +224,7 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Unified 'Stepped' Trace with dynamic graticules.
- * Optimized for 7d view and overlap prevention.
+ * Vector Trace Analyzer: Refined high-breathing room layout for 7d view.
  */
 function TelemetryTrace({ 
   points, 
@@ -250,7 +249,6 @@ function TelemetryTrace({
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
   const buckets = useMemo(() => {
-    // Determine how many points to show based on window
     const limit = windowMode === '7d' ? points.length : 40
     return points.slice(-limit).map((p: any) => {
       const date = new Date(p.bucket)
@@ -274,10 +272,11 @@ function TelemetryTrace({
         label: 'Signal',
         data: buckets.map(b => b.total - b.failed),
         borderColor: olive6,
+        backgroundColor: 'rgba(108, 139, 61, 0.05)', // Faint Solid Fill
         borderWidth: 2,
         stepped: true as const,
         pointRadius: 0,
-        fill: false,
+        fill: true,
       },
       {
         label: 'Interference',
@@ -286,7 +285,7 @@ function TelemetryTrace({
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: windowMode === '7d' ? 12 : 6,
+        barThickness: windowMode === '7d' ? 10 : 6,
       }
     ],
   }
@@ -297,10 +296,10 @@ function TelemetryTrace({
     animation: false,
     layout: {
       padding: {
-        left: 20, // Prevent overlap with scales
-        right: 20,
-        top: 10,
-        bottom: 10
+        left: 60, // Deep breathing room for labels
+        right: 60,
+        top: 15,
+        bottom: 15
       }
     },
     plugins: { 
@@ -318,9 +317,9 @@ function TelemetryTrace({
     const rect = containerRef.current.getBoundingClientRect()
     const x = e.clientX - rect.left
     const width = rect.width
-    // Offset by internal chart padding (approx 20px on each side)
-    const chartWidth = width - 40
-    const relativeX = Math.max(0, Math.min(chartWidth, x - 20))
+    // Map X to chart area (60px padding)
+    const chartWidth = width - 120
+    const relativeX = Math.max(0, Math.min(chartWidth, x - 60))
     const idx = Math.floor((relativeX / chartWidth) * buckets.length)
     const data = buckets[Math.max(0, Math.min(buckets.length - 1, idx))]
 
@@ -346,8 +345,8 @@ function TelemetryTrace({
       onClick={(e) => {
         if (!containerRef.current) return
         const rect = containerRef.current.getBoundingClientRect()
-        const x = e.clientX - rect.left - 20
-        const chartWidth = rect.width - 40
+        const x = e.clientX - rect.left - 60
+        const chartWidth = rect.width - 120
         const idx = Math.floor((x / chartWidth) * buckets.length)
         onSliceClick(Math.max(0, Math.min(buckets.length - 1, idx)))
       }}
@@ -380,7 +379,7 @@ function TelemetryTrace({
         </Stack>
       </Box>
 
-      <Box style={{ height: '100%', padding: '30px 0 10px 0' }}>
+      <Box style={{ height: '100%', padding: '35px 0 10px 0' }}>
         <Chart type="line" data={chartData as any} options={options as any} plugins={[phosphorGlowPlugin]} />
       </Box>
     </Box>

@@ -124,13 +124,13 @@
 /* Vector Trace Analyzer Styles */
 .traceContainer {
     position: relative;
-    height: 200px;
-    background: rgba(15, 20, 18, 0.92);
+    height: 220px; /* Increased Height */
+    background: rgba(15, 20, 18, 0.94);
     backdrop-filter: blur(12px);
-    border-radius: 12px;
+    border-radius: 14px;
     overflow: hidden;
     cursor: crosshair;
-    border: 1.5px solid rgba(108, 139, 61, 0.25);
+    border: 1.5px solid rgba(108, 139, 61, 0.3);
 }
 
 .traceGrid {
@@ -144,22 +144,27 @@
         linear-gradient(to bottom, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px);
 }
 
+/* Graticule Readouts - "Behind the Glass" Etching */
 .graticule {
     position: absolute;
     font-family: 'IBM Plex Mono', monospace;
     font-size: 10px;
     font-weight: 800;
-    color: rgba(108, 139, 61, 0.6);
+    color: rgba(108, 139, 61, 0.85); /* Brighter */
+    background: rgba(15, 20, 18, 0.7); /* Background backing */
+    backdrop-filter: blur(4px);
+    padding: 2px 6px;
+    border-radius: 4px;
     pointer-events: none;
-    z-index: 2;
+    z-index: 15; /* Above the chart lines */
     text-transform: uppercase;
     letter-spacing: 0.5px;
 }
 
-.graticuleTL { top: 10px; left: 12px; }
-.graticuleTR { top: 10px; right: 12px; }
-.graticuleBL { bottom: 10px; left: 12px; }
-.graticuleBR { bottom: 10px; right: 12px; }
+.graticuleTL { top: 12px; left: 12px; }
+.graticuleTR { top: 12px; right: 12px; }
+.graticuleBL { bottom: 12px; left: 12px; }
+.graticuleBR { bottom: 12px; right: 12px; }
 
 .yScale {
     position: absolute;
@@ -168,16 +173,19 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 35px 0;
+    padding: 45px 0; /* More padding */
     pointer-events: none;
-    z-index: 2;
+    z-index: 15;
 }
 
 .yScaleMark {
     font-family: 'IBM Plex Mono', monospace;
     font-size: 10px;
-    font-weight: 700;
-    color: rgba(108, 139, 61, 0.5);
+    font-weight: 800;
+    color: rgba(108, 139, 61, 0.6);
+    background: rgba(15, 20, 18, 0.5);
+    padding: 0 4px;
+    border-radius: 2px;
 }
 
 .scanningBar {
@@ -188,20 +196,20 @@
     background: rgba(255, 255, 255, 0.5);
     box-shadow: 0 0 12px rgba(255, 255, 255, 0.7);
     pointer-events: none;
-    z-index: 10;
+    z-index: 20;
     will-change: left;
 }
 
 .traceHud {
     position: absolute;
-    top: 20px;
+    top: 25px;
     pointer-events: none;
-    z-index: 20;
+    z-index: 30;
     background: rgba(15, 20, 18, 0.98);
     border: 2px solid var(--mantine-color-olive-6);
     padding: 8px 12px;
     border-radius: 8px;
-    box-shadow: -6px 6px 20px rgba(0,0,0,0.7);
+    box-shadow: -6px 6px 20px rgba(0,0,0,0.8);
     will-change: left;
 }
 
@@ -276,7 +284,7 @@
     }
 
     .traceContainer {
-        height: 160px;
+        height: 180px;
     }
 
     .graticule {
