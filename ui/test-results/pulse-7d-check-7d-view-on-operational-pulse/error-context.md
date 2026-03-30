@@ -1,0 +1,43 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - generic [ref=e7]:
+      - generic [ref=e8]:
+        - img "Baseliner" [ref=e9]
+        - img "Baseliner" [ref=e10]
+      - generic [ref=e11]:
+        - paragraph [ref=e12]: Endpoint operations
+        - heading "Clean control for devices, policy, and remediation." [level=1] [ref=e13]
+        - paragraph [ref=e14]: Baseliner keeps endpoint drift, run health, and operator actions in one control surface without burying the signal.
+    - list [ref=e15]:
+      - listitem [ref=e16]:
+        - generic [ref=e17]:
+          - img [ref=e20]
+          - generic [ref=e23]: Microsoft sign-in for normal operator access.
+      - listitem [ref=e24]:
+        - generic [ref=e25]:
+          - img [ref=e28]
+          - generic [ref=e31]: Break-glass admin key path stays available when identity is degraded.
+      - listitem [ref=e32]:
+        - generic [ref=e33]:
+          - img [ref=e36]
+          - generic [ref=e39]: Tenant-aware routing keeps operators on the right control surface.
+  - generic [ref=e41]:
+    - generic [ref=e42]:
+      - paragraph [ref=e43]: Sign in
+      - heading "Access Baseliner" [level=2] [ref=e44]
+      - paragraph [ref=e45]: Use Microsoft for standard access, or continue with a break-glass admin key.
+    - button "Sign in with Microsoft" [ref=e46] [cursor=pointer]:
+      - generic [ref=e47]:
+        - generic [ref=e48]: Sign in with Microsoft
+        - img [ref=e50]
+    - paragraph [ref=e53]: Break-glass access
+    - generic [ref=e54]:
+      - generic [ref=e55]: Admin key
+      - textbox "Admin key" [ref=e57]:
+        - /placeholder: sk_…
+    - button "Continue with admin key" [disabled] [ref=e58]:
+      - generic [ref=e60]: Continue with admin key
+```

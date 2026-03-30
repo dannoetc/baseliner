@@ -122,7 +122,6 @@ const laserNeedlePlugin = {
 
 /**
  * Safety-Guarded Phosphor Glow Plugin.
- * Fixes: Cannot read properties of null (reading 'borderColor')
  */
 const phosphorGlowPlugin = {
   id: 'phosphorGlow',
@@ -226,18 +225,19 @@ function ArcMeter({
 
 /**
  * Vector Trace Analyzer: Unified 'Stepped' Trace with dynamic graticules.
+ * Optimized for 7d view and overlap prevention.
  */
 function TelemetryTrace({ 
   points, 
   onSliceClick,
   status,
-  window,
+  windowMode,
   fleetCount
 }: { 
   points: any[]; 
   onSliceClick: (idx: number) => void;
   status: string;
-  window: string;
+  windowMode: string;
   fleetCount: number;
 }) {
   const scanBarRef = useRef<HTMLDivElement>(null)
@@ -250,12 +250,22 @@ function TelemetryTrace({
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
   const buckets = useMemo(() => {
-    return points.slice(-40).map((p: any) => ({
-      total: p.runs_total,
-      failed: p.runs_failed,
-      time: p.bucket ? p.bucket.split('T')[1]?.substring(0, 5) : '00:00'
-    }))
-  }, [points])
+    // Determine how many points to show based on window
+    const limit = windowMode === '7d' ? points.length : 40
+    return points.slice(-limit).map((p: any) => {
+      const date = new Date(p.bucket)
+      const label = windowMode === '7d' 
+        ? `${date.getMonth() + 1}/${date.getDate()}` 
+        : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+      
+      return {
+        total: p.runs_total,
+        failed: p.runs_failed,
+        time: label,
+        rawTime: p.bucket
+      }
+    })
+  }, [points, windowMode])
 
   const chartData = {
     labels: buckets.map(b => b.time),
@@ -276,7 +286,7 @@ function TelemetryTrace({
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: 6,
+        barThickness: windowMode === '7d' ? 12 : 6,
       }
     ],
   }
@@ -285,6 +295,14 @@ function TelemetryTrace({
     responsive: true,
     maintainAspectRatio: false,
     animation: false,
+    layout: {
+      padding: {
+        left: 20, // Prevent overlap with scales
+        right: 20,
+        top: 10,
+        bottom: 10
+      }
+    },
     plugins: { 
       legend: { display: false }, 
       tooltip: { enabled: false },
@@ -300,7 +318,10 @@ function TelemetryTrace({
     const rect = containerRef.current.getBoundingClientRect()
     const x = e.clientX - rect.left
     const width = rect.width
-    const idx = Math.floor((x / width) * buckets.length)
+    // Offset by internal chart padding (approx 20px on each side)
+    const chartWidth = width - 40
+    const relativeX = Math.max(0, Math.min(chartWidth, x - 20))
+    const idx = Math.floor((relativeX / chartWidth) * buckets.length)
     const data = buckets[Math.max(0, Math.min(buckets.length - 1, idx))]
 
     scanBarRef.current.style.left = `${x}px`
@@ -325,9 +346,10 @@ function TelemetryTrace({
       onClick={(e) => {
         if (!containerRef.current) return
         const rect = containerRef.current.getBoundingClientRect()
-        const x = e.clientX - rect.left
-        const idx = Math.floor((x / rect.width) * buckets.length)
-        onSliceClick(idx)
+        const x = e.clientX - rect.left - 20
+        const chartWidth = rect.width - 40
+        const idx = Math.floor((x / chartWidth) * buckets.length)
+        onSliceClick(Math.max(0, Math.min(buckets.length - 1, idx)))
       }}
     >
       <div className={classes.traceGrid} />
@@ -337,10 +359,10 @@ function TelemetryTrace({
         STATUS: {status === 'Stable' ? 'SIGNAL_LOCKED' : status.toUpperCase()}
       </div>
       <div className={`${classes.graticule} ${classes.graticuleTR}`}>
-        WINDOW: {window.toUpperCase()}_REALTIME
+        WINDOW: {windowMode.toUpperCase()}_REALTIME
       </div>
       <div className={`${classes.graticule} ${classes.graticuleBL}`}>
-        FLEET: {fleetCount}_ENDPOINTS
+        FLEET: {fleetCount}_ENDPOINT{fleetCount === 1 ? '' : 'S'}
       </div>
 
       <div className={classes.yScale}>
@@ -714,9 +736,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.healthy}{' '}
+                {deviceHealthSummary.total}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
-                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
+                Endpoint{deviceHealthSummary.total === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
@@ -805,7 +827,7 @@ export default function DashboardPage() {
                 points={pulseData.points} 
                 onSliceClick={(idx) => setPulseModalOpened(true)}
                 status={fleetStatus}
-                window={pulseWindow}
+                windowMode={pulseWindow}
                 fleetCount={deviceHealthSummary.total}
               />
             ) : (
