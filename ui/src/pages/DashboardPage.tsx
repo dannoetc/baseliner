@@ -85,6 +85,8 @@ const laserNeedlePlugin = {
   id: 'laserNeedle',
   afterDatasetDraw(chart: any) {
     const { ctx, data, chartArea: { width, height } } = chart;
+    if (!data.datasets || !data.datasets[0]) return;
+    
     const dataset = data.datasets[0];
     const value = dataset.data[0];
     const total = dataset.data[0] + dataset.data[1];
@@ -92,8 +94,11 @@ const laserNeedlePlugin = {
     
     const centerX = width / 2;
     const centerY = height / 2;
-    const outerRadius = chart.getDatasetMeta(0).data[0].outerRadius;
-    const innerRadius = chart.getDatasetMeta(0).data[0].innerRadius;
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data[0]) return;
+    
+    const outerRadius = meta.data[0].outerRadius;
+    const innerRadius = meta.data[0].innerRadius;
     
     const rad = (angle * Math.PI) / 180;
     const x1 = centerX + Math.cos(rad) * innerRadius;
@@ -116,7 +121,8 @@ const laserNeedlePlugin = {
 };
 
 /**
- * Phosphor Glow Plugin with intense blur for red interference.
+ * Safety-Guarded Phosphor Glow Plugin.
+ * Fixes: Cannot read properties of null (reading 'borderColor')
  */
 const phosphorGlowPlugin = {
   id: 'phosphorGlow',
@@ -127,15 +133,25 @@ const phosphorGlowPlugin = {
   },
   afterDatasetDraw(chart: any, args: any) {
     const { ctx } = chart;
-    const dataset = chart.getDatasetMeta(args.index);
+    const datasetMeta = chart.getDatasetMeta(args.index);
+    if (!datasetMeta || !datasetMeta.dataset) {
+      ctx.restore();
+      return;
+    }
+
+    const options = datasetMeta.dataset.options;
+    if (!options) {
+      ctx.restore();
+      return;
+    }
     
-    if (dataset.type === 'line') {
-      ctx.shadowBlur = 12; // Green Glow
-      ctx.shadowColor = dataset.dataset.options.borderColor;
+    if (datasetMeta.type === 'line' && options.borderColor) {
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = options.borderColor;
       ctx.stroke(); 
-    } else if (dataset.type === 'bar') {
-      ctx.shadowBlur = 18; // Intense Red Glow
-      ctx.shadowColor = dataset.dataset.borderColor;
+    } else if (datasetMeta.type === 'bar' && options.borderColor) {
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = options.borderColor;
       ctx.stroke();
     }
     ctx.restore();
@@ -307,7 +323,8 @@ function TelemetryTrace({
         if (hudRef.current) hudRef.current.style.opacity = '0'
       }}
       onClick={(e) => {
-        const rect = containerRef.current!.getBoundingClientRect()
+        if (!containerRef.current) return
+        const rect = containerRef.current.getBoundingClientRect()
         const x = e.clientX - rect.left
         const idx = Math.floor((x / rect.width) * buckets.length)
         onSliceClick(idx)
@@ -697,9 +714,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.total}{' '}
+                {deviceHealthSummary.healthy}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
-                Endpoint{deviceHealthSummary.total === 1 ? '' : 's'}
+                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
