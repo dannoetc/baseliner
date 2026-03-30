@@ -224,7 +224,7 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Refined high-breathing room layout for 7d view.
+ * Vector Trace Analyzer: Normalized continuous signal for 7d and 24h.
  */
 function TelemetryTrace({ 
   points, 
@@ -248,21 +248,33 @@ function TelemetryTrace({
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
+  /**
+   * Time-Series Normalization: Fills gaps with zeroes to ensure a continuous line.
+   */
   const buckets = useMemo(() => {
-    const limit = windowMode === '7d' ? points.length : 40
-    return points.slice(-limit).map((p: any) => {
-      const date = new Date(p.bucket)
-      const label = windowMode === '7d' 
-        ? `${date.getMonth() + 1}/${date.getDate()}` 
-        : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+    const hoursCount = windowMode === '7d' ? 168 : 24
+    const result = []
+    const now = new Date()
+    now.setMinutes(0, 0, 0)
+
+    for (let i = hoursCount - 1; i >= 0; i--) {
+      const targetTime = new Date(now.getTime() - i * 60 * 60 * 1000)
+      const targetIso = targetTime.toISOString().split(':')[0]
       
-      return {
-        total: p.runs_total,
-        failed: p.runs_failed,
+      const match = points.find(p => p.bucket.startsWith(targetIso))
+      
+      const label = windowMode === '7d' 
+        ? `${targetTime.getMonth() + 1}/${targetTime.getDate()}` 
+        : targetTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+
+      result.push({
+        total: match ? match.runs_total : 0,
+        failed: match ? match.runs_failed : 0,
         time: label,
-        rawTime: p.bucket
-      }
-    })
+        rawTime: targetIso
+      })
+    }
+    return result
   }, [points, windowMode])
 
   const chartData = {
@@ -272,7 +284,7 @@ function TelemetryTrace({
         label: 'Signal',
         data: buckets.map(b => b.total - b.failed),
         borderColor: olive6,
-        backgroundColor: 'rgba(108, 139, 61, 0.05)', // Faint Solid Fill
+        backgroundColor: 'rgba(108, 139, 61, 0.05)',
         borderWidth: 2,
         stepped: true as const,
         pointRadius: 0,
@@ -285,7 +297,7 @@ function TelemetryTrace({
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: windowMode === '7d' ? 10 : 6,
+        barThickness: windowMode === '7d' ? 2 : 6,
       }
     ],
   }
@@ -295,12 +307,7 @@ function TelemetryTrace({
     maintainAspectRatio: false,
     animation: false,
     layout: {
-      padding: {
-        left: 60, // Deep breathing room for labels
-        right: 60,
-        top: 15,
-        bottom: 15
-      }
+      padding: { left: 60, right: 60, top: 15, bottom: 15 }
     },
     plugins: { 
       legend: { display: false }, 
@@ -317,7 +324,6 @@ function TelemetryTrace({
     const rect = containerRef.current.getBoundingClientRect()
     const x = e.clientX - rect.left
     const width = rect.width
-    // Map X to chart area (60px padding)
     const chartWidth = width - 120
     const relativeX = Math.max(0, Math.min(chartWidth, x - 60))
     const idx = Math.floor((relativeX / chartWidth) * buckets.length)
@@ -325,7 +331,6 @@ function TelemetryTrace({
 
     scanBarRef.current.style.left = `${x}px`
     scanBarRef.current.style.opacity = '1'
-    
     hudRef.current.style.left = `${Math.min(x + 15, width - 140)}px`
     hudRef.current.style.opacity = '1'
     
@@ -735,9 +740,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.total}{' '}
+                {deviceHealthSummary.healthy}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
-                Endpoint{deviceHealthSummary.total === 1 ? '' : 's'}
+                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
