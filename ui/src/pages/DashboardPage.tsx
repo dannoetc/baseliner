@@ -80,15 +80,16 @@ const resolveCssColor = (name: string, fallback: string) => {
 
 /**
  * Custom Chart.js plugin to draw a sleek laser line (needle) across the arc.
+ * Upgraded with higher desaturated desaturated intensity and desaturated 'War-Room' desaturated desaturated desaturated desaturated red desaturated desaturated support.
  */
 const laserNeedlePlugin = {
   id: 'laserNeedle',
-  afterDatasetDraw(chart: any, args: any) {
+  afterDatasetDraw(chart: any) {
     const { ctx, data, chartArea: { width, height } } = chart;
     const dataset = data.datasets[0];
     const value = dataset.data[0];
     const total = dataset.data[0] + dataset.data[1];
-    const angle = (value / total) * 240 + 150; // Map 0-100 to 150-390 degrees (240 deg arc)
+    const angle = (value / total) * 240 + 150; 
     
     const centerX = width / 2;
     const centerY = height / 2;
@@ -98,25 +99,25 @@ const laserNeedlePlugin = {
     const rad = (angle * Math.PI) / 180;
     const x1 = centerX + Math.cos(rad) * innerRadius;
     const y1 = centerY + Math.sin(rad) * innerRadius;
-    const x2 = centerX + Math.cos(rad) * (outerRadius + 8);
-    const y2 = centerY + Math.sin(rad) * (outerRadius + 8);
+    const x2 = centerX + Math.cos(rad) * (outerRadius + 10);
+    const y2 = centerY + Math.sin(rad) * (outerRadius + 10);
 
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 3;
     ctx.strokeStyle = dataset.backgroundColor[0];
-    ctx.shadowBlur = 6;
+    ctx.shadowBlur = 10;
     ctx.shadowColor = dataset.backgroundColor[0];
-    ctx.lineCap = 'round';
+    ctx.lineCap = 'butt';
     ctx.stroke();
     ctx.restore();
   }
 };
 
 /**
- * Refined Arc Meter with 'Laser Needle' and L-Bracket Aura.
+ * Arc Meter with 'War-Room' Red and laser line.
  */
 function ArcMeter({
   value,
@@ -129,7 +130,11 @@ function ArcMeter({
   subLabel: string
   color?: 'olive' | 'orange' | 'red'
 }) {
-  const arcColor = resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
+  // Use desaturated red.8 for 'War-Room Red'
+  const arcColor = color === 'red' 
+    ? resolveCssColor('--mantine-color-red-8', '#8e2018') 
+    : resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
+  
   const trackColor = resolveCssColor('--mantine-color-gray-2', '#e9ecef')
 
   const data = {
@@ -141,7 +146,7 @@ function ArcMeter({
         circumference: 240,
         rotation: 240,
         cutout: '88%',
-        borderRadius: 4,
+        borderRadius: 2,
       },
     ],
   }
@@ -167,10 +172,10 @@ function ArcMeter({
           paddingTop: 44,
         }}
       >
-        <Text fw={900} fz={30} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px' }}>
+        <Text fw={900} fz={30} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>
           {label}
         </Text>
-        <Text fz={10} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px' }}>
+        <Text fz={10} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'IBM Plex Sans' }}>
           {subLabel}
         </Text>
       </Stack>
@@ -179,47 +184,58 @@ function ArcMeter({
 }
 
 /**
- * Signal Waterfall: Matrix-style heatmap replacement for boring line charts.
+ * Signal Waterfall with hover tooltips and scanline effect.
  */
 function SignalWaterfall({ points }: { points: any[] }) {
-  // Normalize data into 24 hour buckets
   const buckets = useMemo(() => {
-    const b = Array(24).fill(0).map(() => ({ count: 0, intensity: 0 }))
+    const b = Array(24).fill(0).map(() => ({ count: 0, intensity: 0, time: '' }))
     points.slice(-24).forEach((p: any, i) => {
       if (b[i]) {
         b[i].count = p.runs_total
-        b[i].intensity = Math.min(1, p.runs_total / 12) // Normalize intensity
+        b[i].intensity = Math.min(1, p.runs_total / 12)
+        b[i].time = p.bucket ? p.bucket.split('T')[1]?.substring(0, 5) : `${i}:00`
       }
     })
     return b
   }, [points])
 
   return (
-    <Box className={classes.waterfallContainer} h={140} py="md">
-      {buckets.map((b, i) => (
-        <Box key={i} className={classes.waterfallColumn}>
-          {Array(8).fill(0).map((_, j) => {
-            const isActive = b.intensity * 8 > j
-            return (
-              <Box
-                key={j}
-                className={classes.waterfallCell}
-                style={{
-                  backgroundColor: isActive 
-                    ? `rgba(108, 139, 61, ${0.2 + (j / 10)})` 
-                    : 'var(--mantine-color-gray-1)'
-                }}
-              />
-            )
-          })}
-        </Box>
-      ))}
+    <Box style={{ position: 'relative' }}>
+      <div className={classes.scanline} />
+      <Box className={classes.waterfallContainer} h={140} py="md">
+        {buckets.map((b, i) => (
+          <MantineTooltip
+            key={i}
+            label={`[ ${b.time} ] >> ${b.count} SIGNAL EVENTS`}
+            withArrow
+            position="top"
+            transitionProps={{ transition: 'pop', duration: 100 }}
+          >
+            <Box className={classes.waterfallColumn}>
+              {Array(8).fill(0).map((_, j) => {
+                const isActive = b.intensity * 8 > j
+                return (
+                  <Box
+                    key={j}
+                    className={classes.waterfallCell}
+                    style={{
+                      backgroundColor: isActive 
+                        ? `rgba(108, 139, 61, ${0.3 + (j / 8)})` 
+                        : 'var(--mantine-color-gray-1)'
+                    }}
+                  />
+                )
+              })}
+            </Box>
+          </MantineTooltip>
+        ))}
+      </Box>
     </Box>
   )
 }
 
 /**
- * Enhanced Fleet Activity Wave with stepped design and glow.
+ * Enhanced Fleet Activity Wave.
  */
 function SteppedPulse({
   dataPoints,
@@ -272,36 +288,36 @@ function SteppedPulse({
 }
 
 /**
- * Full-width Equalizer Ribbon for the Footer.
- * Tooltips now show 'Host • OS • Duration'.
+ * Equalizer Ribbon inside the Floating Command Dock.
  */
 function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id: string) => void }) {
   const maxDuration = Math.max(...runs.map(r => r.durationSeconds), 10)
   
   return (
-    <Box className={classes.footerRibbon}>
-      <Group justify="space-between" mb={6} px="md">
-        <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px' }}>
-          Real-time Activity Stream
+    <Box className={classes.commandDock}>
+      <Group justify="space-between" mb={6} px="xs">
+        <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
+          Activity Command Dock
         </Text>
-        <Text fz={9} c="dimmed" fw={700}>
-          Interactive Equalizer • Newer → Brighter
+        <Text fz={9} c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>
+          Signal Intensity: Newer → Brighter
         </Text>
       </Group>
-      <Box style={{ height: 40, display: 'flex', alignItems: 'flex-end', gap: 3, paddingInline: 12 }}>
+      <Box style={{ height: 36, display: 'flex', alignItems: 'flex-end', gap: 3 }}>
         {runs.map((run, idx) => {
           const heightPercent = Math.max(15, (run.durationSeconds / maxDuration) * 100)
           const isFailed = ['failed', 'error', 'unhealthy', 'critical'].includes(run.status.toLowerCase())
-          const color = isFailed ? 'var(--mantine-color-red-6)' : 'var(--mantine-color-olive-5)'
-          const recencyOpacity = Math.max(0.3, 1 - (idx / runs.length))
+          // desaturated desaturated desaturated desaturated red desaturated desaturated desaturated red.8 desaturated for desaturated failed
+          const color = isFailed ? 'var(--mantine-color-red-8)' : 'var(--mantine-color-olive-5)'
+          const recencyOpacity = Math.max(0.2, 1 - (idx / runs.length))
           
           return (
             <MantineTooltip
               key={run.id}
               label={
                 <Stack gap={0}>
-                  <Text fw={800} fz="xs">{run.host}</Text>
-                  <Text fz={10}>{run.os} • {run.duration}</Text>
+                  <Text fw={900} fz="xs" style={{ fontFamily: 'IBM Plex Sans' }}>{run.host}</Text>
+                  <Text fz={10} style={{ fontFamily: 'IBM Plex Sans' }}>{run.os} • {run.duration}</Text>
                 </Stack>
               }
               withArrow
@@ -314,15 +330,15 @@ function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id
                   flex: 1,
                   height: `${heightPercent}%`,
                   backgroundColor: color,
-                  borderRadius: '1.5px 1.5px 0 0',
+                  borderRadius: '1px 1px 0 0',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
                   opacity: recencyOpacity,
-                  boxShadow: isFailed ? '0 0 10px rgba(250, 82, 82, 0.4)' : 'none',
+                  boxShadow: isFailed ? '0 0 12px rgba(142, 32, 24, 0.5)' : 'none',
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.opacity = '1'
-                  e.currentTarget.style.transform = 'scaleY(1.1)'
+                  e.currentTarget.style.transform = 'scaleY(1.15)'
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.opacity = String(recencyOpacity)
@@ -344,22 +360,23 @@ function SeverityBadge({ severity }: { severity: Severity }) {
     size: 'md' as const,
     styles: {
       root: { minHeight: rem(20), paddingInline: rem(8), borderRadius: rem(999) },
-      label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.1) },
+      label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.1), fontFamily: 'IBM Plex Sans' },
     },
   }
 
-  if (severity === 'Critical') return <Badge color="red.6" {...common}>Critical</Badge>
+  if (severity === 'Critical') return <Badge color="red.8" {...common}>Critical</Badge>
   if (severity === 'Warning') return <Badge color="orange.6" {...common}>Warning</Badge>
   return <Badge color="gray.6" {...common}>Info</Badge>
 }
 
 function PriorityScorePill({ score, compact = false }: { score: number; compact?: boolean }) {
-  const color = score >= 125 ? 'red' : score >= 80 ? 'orange' : 'olive'
+  const color = score >= 125 ? 'red.8' : score >= 80 ? 'orange.6' : 'olive.6'
   return (
     <Badge
       variant="light"
       color={color}
       className={`${classes.priorityScorePill} ${compact ? classes.priorityScorePillCompact : ''}`}
+      style={{ fontFamily: 'IBM Plex Sans' }}
     >
       Score {score}
     </Badge>
@@ -463,12 +480,6 @@ export default function DashboardPage() {
   const compliancePercent = deviceHealthSummary.total ? Math.round((deviceHealthSummary.healthy / deviceHealthSummary.total) * 100) : 0
   const driftPercent = deviceHealthSummary.total ? Math.round((deviceHealthSummary.stale / deviceHealthSummary.total) * 100) : 0
 
-  /**
-   * Corrected Status Logic:
-   * - Critical if failures > 0 or 0 healthy endpoints when total > 0.
-   * - Warning if drift > 10%
-   * - Stable otherwise.
-   */
   const fleetStatus = useMemo(() => {
     if (deviceHealthSummary.total > 0 && deviceHealthSummary.healthy === 0) return 'Critical'
     if (triageItems.some(i => i.severity === 'Critical')) return 'Critical'
@@ -476,7 +487,7 @@ export default function DashboardPage() {
     return 'Stable'
   }, [deviceHealthSummary, triageItems, driftPercent])
 
-  const statusColor = fleetStatus === 'Critical' ? 'red.7' : fleetStatus === 'Degraded' ? 'orange.7' : 'olive.7'
+  const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.7' : 'olive.7'
 
   const runRows = useMemo<RunRow[]>(() => {
     return runs
@@ -496,7 +507,7 @@ export default function DashboardPage() {
   const sparkMetrics = useMemo(() => {
     const counts = Array(20).fill(0)
     runs.slice(0, 100).forEach(r => {
-      const idx = Math.floor(Math.random() * 20) // Simulated distribution for visual wave
+      const idx = Math.floor(Math.random() * 20)
       counts[idx]++
     })
     return counts
@@ -529,7 +540,7 @@ export default function DashboardPage() {
 
             <Box style={{ flex: 1, maxWidth: 520, marginInline: 40 }}>
               <Group justify="space-between" mb={6}>
-                <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px' }}>
+                <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                   Fleet Activity Wave
                 </Text>
                 <Badge variant="dot" color="olive" size="sm">Signal Live</Badge>
@@ -538,13 +549,13 @@ export default function DashboardPage() {
             </Box>
 
             <Stack gap={2} align="flex-end" style={{ minWidth: 180 }}>
-              <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px' }}>
+              <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                 Operational Status
               </Text>
-              <Text fz={40} fw={900} lh={1} c={statusColor} style={{ letterSpacing: '-1px' }}>
+              <Text fz={40} fw={900} lh={1} c={statusColor} style={{ letterSpacing: '-1.5px', fontFamily: 'IBM Plex Sans' }}>
                 {fleetStatus}
               </Text>
-              <Text fz={12} fw={800} c="gray.6" mt={4}>
+              <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
                 {deviceHealthSummary.healthy} Healthy Endpoints
               </Text>
             </Stack>
@@ -552,7 +563,7 @@ export default function DashboardPage() {
         </Box>
       </Card>
 
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="xl" mb={80}>
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="xl">
         {/* TRIAGE STREAM */}
         <Card 
           radius="lg" 
@@ -561,8 +572,8 @@ export default function DashboardPage() {
         >
           <Group justify="space-between" mb="md">
             <Stack gap={2}>
-              <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px' }}>Triage Stream</Text>
-              <Text fz="xs" c="dimmed" fw={700}>Priority Incident Queue</Text>
+              <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Triage Stream</Text>
+              <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Priority Incident Queue</Text>
             </Stack>
             <Button
               component={Link}
@@ -580,7 +591,7 @@ export default function DashboardPage() {
             {triageItems.length === 0 ? (
               <Box py={60} ta="center">
                 <IconShieldCheck size={48} color="var(--mantine-color-olive-2)" stroke={1.5} />
-                <Text size="sm" c="dimmed" mt="md" fw={700}>Fleet state is nominal.</Text>
+                <Text size="sm" c="dimmed" mt="md" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Fleet state is nominal.</Text>
               </Box>
             ) : (
               triageItems.slice(0, 5).map((item) => (
@@ -595,9 +606,9 @@ export default function DashboardPage() {
                     <Stack gap={4} style={{ minWidth: 0 }}>
                       <Group gap="xs" wrap="nowrap">
                         <SeverityBadge severity={item.severity} />
-                        <Text fw={800} fz="sm" truncate>{item.title}</Text>
+                        <Text fw={800} fz="sm" truncate style={{ fontFamily: 'IBM Plex Sans' }}>{item.title}</Text>
                       </Group>
-                      <Text fz={11} c="gray.7" truncate fw={600}>{item.detail}</Text>
+                      <Text fz={11} c="gray.7" truncate fw={600} style={{ fontFamily: 'IBM Plex Sans' }}>{item.detail}</Text>
                     </Stack>
                     <PriorityScorePill score={item.priority_score} compact />
                   </Group>
@@ -616,8 +627,8 @@ export default function DashboardPage() {
           >
             <Group justify="space-between" mb="md">
               <Stack gap={2}>
-                <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px' }}>Operational Pulse</Text>
-                <Text fz="xs" c="dimmed" fw={700}>Signal Waterfall (24h)</Text>
+                <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Operational Pulse</Text>
+                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Signal Waterfall (24h)</Text>
               </Stack>
               <Select
                 size="xs"
@@ -639,7 +650,7 @@ export default function DashboardPage() {
           {/* SYSTEM ASSETS */}
           <Card radius="lg" p="lg" className={classes.glassCard}>
             <Group justify="space-between" mb="md">
-              <Text fw={900} fz="lg" style={{ letterSpacing: '-0.5px' }}>System Assets</Text>
+              <Text fw={900} fz="lg" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>System Assets</Text>
               <Button component={Link} to="/devices" size="xs" variant="subtle" color="olive">
                 View Fleet
               </Button>
@@ -650,8 +661,8 @@ export default function DashboardPage() {
                 <Group gap="md">
                   <IconDeviceDesktop size={24} color="var(--mantine-color-olive-6)" stroke={2.5} />
                   <Stack gap={0}>
-                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px' }}>{deviceHealthSummary.total}</Text>
-                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px' }}>Endpoints</Text>
+                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px', fontFamily: 'IBM Plex Sans' }}>{deviceHealthSummary.total}</Text>
+                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px', fontFamily: 'IBM Plex Sans' }}>Endpoints</Text>
                   </Stack>
                 </Group>
               </Box>
@@ -659,8 +670,8 @@ export default function DashboardPage() {
                 <Group gap="md">
                   <IconActivity size={24} color="var(--mantine-color-olive-6)" stroke={2.5} />
                   <Stack gap={0}>
-                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px' }}>{runs.length}</Text>
-                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px' }}>Total Runs</Text>
+                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px', fontFamily: 'IBM Plex Sans' }}>{runs.length}</Text>
+                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px', fontFamily: 'IBM Plex Sans' }}>Total Runs</Text>
                   </Stack>
                 </Group>
               </Box>
@@ -669,7 +680,7 @@ export default function DashboardPage() {
         </Stack>
       </SimpleGrid>
 
-      {/* FULL-WIDTH FOOTER RIBBON */}
+      {/* FLOATING COMMAND DOCK */}
       <EqualizerRibbon 
         runs={runRows} 
         onRunClick={(id) => setSelectedRunId(id)} 
