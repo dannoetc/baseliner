@@ -364,6 +364,10 @@ Backlog for deferred engineering follow-ups.
   - Context:
     - tracked in `BUG-20260330-002`
     - live DB Check evidence on `2026-03-30` showed both tenant devices returning fresh successful `heartbeat` runs while `health.reason` still reported `stale apply`
+  - Progress:
+    - 2026-03-30: rebased local `main` onto `origin/main` to pick up the latest agent/UI baseline, then implemented the explicit `summary.policy_fresh` heartbeat marker plus server-side trust of that marker.
+    - 2026-03-30: local regression coverage passed in `agent/tests/test_agent_fast_path.py` and `server/tests/test_admin_devices_health.py`.
+    - Remaining step: live rollout and validation on DB Check.
   - Acceptance:
     - recent successful no-change heartbeats keep health out of `stale apply`
     - the device list and device detail health summaries stay consistent with the latest qualifying run semantics

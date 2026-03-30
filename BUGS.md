@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260330-002
 
-- Status: `triaged`
+- Status: `fixed_pending_verify`
 - Severity: `S3`
 - First seen: `2026-03-30 19:18 UTC`
-- Last updated: `2026-03-30 19:25 UTC`
+- Last updated: `2026-03-30 20:37 UTC`
 - Reported by: `operator live validation`
 - Owner: `codex`
 - Area: `device health / agent heartbeat / admin devices API`
@@ -109,8 +109,20 @@ Purpose:
 - The server’s `_heartbeat_confirms_fresh_policy(...)` helper only treats heartbeats as freshness-proof if the summary contains exact legacy markers.
 - The newer quick-run heartbeat path uses `reason = "policy_not_modified_quick"` and omits `policy_cache`, so the override never fires once the last full `apply` ages out.
 
+#### Resolution
+- Rebasing local `main` onto `origin/main` pulled in the latest agent/UI baseline, including the current 0.19.0-era agent changes from `cfb21555`.
+- `agent/src/baseliner_agent/agent.py` now emits an explicit `summary.policy_fresh` marker on qualifying heartbeat reports.
+- `server/src/baseliner_server/api/v1/admin/devices.py` now trusts `policy_fresh` before falling back to the legacy `reason` / `policy_cache` checks.
+- Added regression coverage in:
+  - `agent/tests/test_agent_fast_path.py`
+  - `server/tests/test_admin_devices_health.py`
+
+#### Verification
+- `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_agent_fast_path.py`
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_devices_health.py`
+
 #### Next Step
-- Update the server heartbeat freshness check to accept the quick-run reason (or normalize onto a shared explicit freshness marker), then add regression coverage for the live `policy_not_modified_quick` case.
+- Roll the rebased fix to DB Check and verify that recent quick heartbeats keep the tenant devices out of `stale apply`.
 
 ### BUG-20260330-001
 
