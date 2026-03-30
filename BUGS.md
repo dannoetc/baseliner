@@ -120,9 +120,19 @@ Purpose:
 #### Verification
 - `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_agent_fast_path.py`
 - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_devices_health.py`
+- DB Check rollout from clean `main` commit `2d718e6a`
+  - `baseliner-api:release-2d718e6a-20260330204435`
+  - `baseliner-ui:release-2d718e6a-20260330204435`
+- k8s rollout success for:
+  - `baseliner-dbcheck1771548489-api`
+  - `baseliner-dbcheck1771548489-ui`
+- Control-plane `syncStatus: synced` at `2026-03-30T20:46:23Z`
+- Live DB Check recheck after rollout still shows the symptom because current device heartbeats do not yet include `summary.policy_fresh`:
+  - `DESKTOP-B0L3E30` -> `agent_version: 0.18.3`, latest heartbeat at `2026-03-30T20:34:12Z`, `health.reason: stale apply`
+  - `DESKTOP-FTVVO4A` -> `agent_version: 0.19.0`, latest heartbeat at `2026-03-30T20:35:46Z`, `health.reason: stale apply`
 
 #### Next Step
-- Roll the rebased fix to DB Check and verify that recent quick heartbeats keep the tenant devices out of `stale apply`.
+- Wait for or trigger endpoint agent uptake of the new heartbeat payload contract, then re-verify that fresh quick heartbeats suppress `stale apply` on the live tenant.
 
 ### BUG-20260330-001
 

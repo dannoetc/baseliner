@@ -2,7 +2,7 @@
 
 Date: `2026-03-30`
 Owner: `codex`
-Status: `local_verified`
+Status: `rolled_pending_agent_uptake`
 
 ## Trigger
 
@@ -19,7 +19,15 @@ Status: `local_verified`
 
 - `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_agent_fast_path.py`
 - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_devices_health.py`
+- DB Check rollout from clean `main` commit `2d718e6a`
+  - `baseliner-api:release-2d718e6a-20260330204435`
+  - `baseliner-ui:release-2d718e6a-20260330204435`
+- k8s rollout success for:
+  - `baseliner-dbcheck1771548489-api`
+  - `baseliner-dbcheck1771548489-ui`
+- Control-plane `syncStatus: synced` at `2026-03-30T20:46:23Z`
+- Live tenant recheck still shows `stale apply` because the latest reported heartbeat payloads do not yet include `summary.policy_fresh`.
 
 ## Next Step
 
-- Roll the fix to DB Check and verify that recent quick heartbeats keep both tenant devices out of `stale apply`.
+- Wait for or trigger endpoint agent uptake of the new heartbeat payload contract, then re-verify that fresh quick heartbeats keep both tenant devices out of `stale apply`.

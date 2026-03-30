@@ -367,7 +367,8 @@ Backlog for deferred engineering follow-ups.
   - Progress:
     - 2026-03-30: rebased local `main` onto `origin/main` to pick up the latest agent/UI baseline, then implemented the explicit `summary.policy_fresh` heartbeat marker plus server-side trust of that marker.
     - 2026-03-30: local regression coverage passed in `agent/tests/test_agent_fast_path.py` and `server/tests/test_admin_devices_health.py`.
-    - Remaining step: live rollout and validation on DB Check.
+    - 2026-03-30: DB Check rollout completed on `baseliner-api/ui:release-2d718e6a-20260330204435`, including the latest UI changes already rolled to the tenant.
+    - Remaining step: wait for or trigger endpoint agents to emit the new `policy_fresh` marker, then re-validate live health on DB Check.
   - Acceptance:
     - recent successful no-change heartbeats keep health out of `stale apply`
     - the device list and device detail health summaries stay consistent with the latest qualifying run semantics
