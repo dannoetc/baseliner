@@ -116,11 +116,11 @@ const laserNeedlePlugin = {
 };
 
 /**
- * Phosphor Glow Plugin for the Vector Trace Analyzer.
+ * Phosphor Glow Plugin with intense blur for red interference.
  */
 const phosphorGlowPlugin = {
   id: 'phosphorGlow',
-  beforeDatasetDraw(chart: any, args: any) {
+  beforeDatasetDraw(chart: any) {
     const { ctx } = chart;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -130,9 +130,13 @@ const phosphorGlowPlugin = {
     const dataset = chart.getDatasetMeta(args.index);
     
     if (dataset.type === 'line') {
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 12; // Green Glow
       ctx.shadowColor = dataset.dataset.options.borderColor;
       ctx.stroke(); 
+    } else if (dataset.type === 'bar') {
+      ctx.shadowBlur = 18; // Intense Red Glow
+      ctx.shadowColor = dataset.dataset.borderColor;
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -245,18 +249,18 @@ function TelemetryTrace({
         data: buckets.map(b => b.total - b.failed),
         borderColor: olive6,
         borderWidth: 2,
-        stepped: true as const, // Brand Consistency
+        stepped: true as const,
         pointRadius: 0,
         fill: false,
       },
       {
         label: 'Interference',
         data: buckets.map(b => b.failed ? 18 : 0),
-        backgroundColor: 'rgba(142, 32, 24, 0.4)', // Faded Red Block
+        backgroundColor: 'rgba(142, 32, 24, 0.4)',
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: 6, // Wider blocks
+        barThickness: 6,
       }
     ],
   }
@@ -312,7 +316,6 @@ function TelemetryTrace({
       <div className={classes.traceGrid} />
       <div className={classes.scanline} />
       
-      {/* Dynamic Readouts */}
       <div className={`${classes.graticule} ${classes.graticuleTL}`}>
         STATUS: {status === 'Stable' ? 'SIGNAL_LOCKED' : status.toUpperCase()}
       </div>
@@ -321,9 +324,6 @@ function TelemetryTrace({
       </div>
       <div className={`${classes.graticule} ${classes.graticuleBL}`}>
         FLEET: {fleetCount}_ENDPOINTS
-      </div>
-      <div className={`${classes.graticule} ${classes.graticuleBR}`}>
-        DOMAIN: BASELINER.ONLINE
       </div>
 
       <div className={classes.yScale}>
@@ -349,23 +349,21 @@ function TelemetryTrace({
 }
 
 /**
- * Enhanced Fleet Activity Wave.
+ * Fleet Activity Wave with 'Instrument Hover' HUD.
  */
-function SteppedPulse({
-  dataPoints,
-  height = 80,
-}: {
-  dataPoints: number[]
-  height?: number
-}) {
-  const safePoints = dataPoints.length ? dataPoints : [0, 0, 0, 0, 0, 0, 0, 0]
+function FleetActivityWave({ dataPoints }: { dataPoints: number[] }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const scanBarRef = useRef<HTMLDivElement>(null)
+  const hudRef = useRef<HTMLDivElement>(null)
+  const hudDataRef = useRef<HTMLDivElement>(null)
+  
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   
   const data = {
-    labels: safePoints.map((_, idx) => idx),
+    labels: dataPoints.map((_, idx) => idx),
     datasets: [
       {
-        data: safePoints,
+        data: dataPoints,
         borderColor: olive6,
         borderWidth: 2,
         fill: true,
@@ -388,14 +386,42 @@ function SteppedPulse({
     responsive: true,
     maintainAspectRatio: false,
     plugins: { legend: { display: false }, tooltip: { enabled: false } },
-    scales: {
-      x: { display: false },
-      y: { display: false, min: 0 },
-    },
+    scales: { x: { display: false }, y: { display: false, min: 0 } },
+  }
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!containerRef.current || !scanBarRef.current || !hudRef.current) return
+    const rect = containerRef.current.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const width = rect.width
+    const idx = Math.floor((x / width) * dataPoints.length)
+    const val = dataPoints[Math.max(0, Math.min(dataPoints.length - 1, idx))]
+
+    scanBarRef.current.style.left = `${x}px`
+    scanBarRef.current.style.opacity = '1'
+    hudRef.current.style.left = `${Math.min(x + 10, width - 80)}px`
+    hudRef.current.style.opacity = '1'
+    if (hudDataRef.current) hudDataRef.current.innerText = `SIGNAL: ${val}`
   }
 
   return (
-    <Box style={{ width: '100%', height, position: 'relative' }}>
+    <Box 
+      className={classes.fleetWaveContainer} 
+      ref={containerRef}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => {
+        if (scanBarRef.current) scanBarRef.current.style.opacity = '0'
+        if (hudRef.current) hudRef.current.style.opacity = '0'
+      }}
+    >
+      <div ref={scanBarRef} className={classes.scanningBar} style={{ opacity: 0, zIndex: 6 }} />
+      <Box 
+        ref={hudRef} 
+        className={classes.traceHud} 
+        style={{ opacity: 0, top: 0, padding: '2px 6px', border: '1px solid var(--mantine-color-olive-6)' }}
+      >
+        <Text ref={hudDataRef} className={classes.traceHudLabel} style={{ fontSize: '8px' }} />
+      </Box>
       <Chart type="line" data={data as any} options={options as any} />
     </Box>
   )
@@ -600,7 +626,7 @@ export default function DashboardPage() {
     return 'Stable'
   }, [deviceHealthSummary, triageItems, driftPercent])
 
-  const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.7' : 'olive.7'
+  const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.5' : 'olive.7'
 
   const runRows = useMemo<RunRow[]>(() => {
     return runs
@@ -635,14 +661,14 @@ export default function DashboardPage() {
       {/* POSTURE HORIZON (INTEGRATED HEADER) */}
       <Card radius="xl" className={`${classes.glassCard} ${classes.auraBox} ${classes.headerAura}`} mb="xl" p={0}>
         <Box style={{ padding: '24px 32px', position: 'relative', zIndex: 2 }}>
-          <Group justify="space-between" align="center" wrap="nowrap">
+          <Group justify="space-between" align="center" wrap="nowrap" className={classes.headerGroupMobile}>
             <Group gap={48} wrap="nowrap">
               <ArcMeter 
                 value={compliancePercent} 
                 label={`${compliancePercent}%`} 
                 subLabel="Compliance" 
               />
-              <Box style={{ width: 1.5, height: 80, backgroundColor: 'rgba(0,0,0,0.08)', borderRadius: 1 }} />
+              <Box style={{ width: 1.5, height: 80, backgroundColor: 'rgba(0,0,0,0.08)', borderRadius: 1 }} visibleFrom="sm" />
               <ArcMeter 
                 value={driftPercent} 
                 label={String(deviceHealthSummary.stale)} 
@@ -651,17 +677,17 @@ export default function DashboardPage() {
               />
             </Group>
 
-            <Box style={{ flex: 1, maxWidth: 520, marginInline: 40 }}>
+            <Box style={{ flex: 1, maxWidth: 520, marginInline: 40 }} className={classes.headerWaveMobile}>
               <Group justify="space-between" mb={6}>
                 <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                   Fleet Activity Wave
                 </Text>
                 <Badge variant="dot" color="olive" size="sm">Signal Live</Badge>
               </Group>
-              <SteppedPulse dataPoints={sparkMetrics} height={84} />
+              <FleetActivityWave dataPoints={sparkMetrics} />
             </Box>
 
-            <Stack gap={2} align="flex-end" style={{ minWidth: 180 }}>
+            <Stack gap={2} align="flex-end" style={{ minWidth: 180 }} className={classes.statusStackMobile}>
               <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                 Operational Status
               </Text>
@@ -669,7 +695,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.healthy} Healthy Endpoints
+                {deviceHealthSummary.healthy}{' '}
+                <span className={classes.healthyText}>Healthy</span>{' '}
+                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>

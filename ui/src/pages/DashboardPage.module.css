@@ -20,13 +20,18 @@
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
 }
 
+.healthyText {
+    color: var(--mantine-color-olive-6);
+    font-weight: 800;
+}
+
 /* Base Glass Card */
 .glassCard {
     position: relative;
     background: rgba(255, 255, 255, 0.7);
     backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.4);
-    overflow: visible !important; /* Allow pseudo-brackets to show */
+    overflow: visible !important;
 }
 
 /* L-Bracket Aura via Pseudo-Element */
@@ -44,7 +49,6 @@
     transition: all 0.3s ease;
 }
 
-/* Specific Brackets with Glow */
 .headerAura::after {
     border-bottom-color: var(--mantine-color-olive-6);
     border-left-color: var(--mantine-color-olive-6);
@@ -117,11 +121,11 @@
     transform: translateX(4px);
 }
 
-/* Vector Trace Analyzer Styles - "Zoomed" Refinement */
+/* Vector Trace Analyzer Styles */
 .traceContainer {
     position: relative;
-    height: 200px; /* Increased Height */
-    background: rgba(15, 20, 18, 0.92); /* Darker, slightly more solid */
+    height: 200px;
+    background: rgba(15, 20, 18, 0.92);
     backdrop-filter: blur(12px);
     border-radius: 12px;
     overflow: hidden;
@@ -134,19 +138,18 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
-    background-size: 40px 40px; /* Larger Grid */
+    background-size: 40px 40px;
     background-image: 
         linear-gradient(to right, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px),
         linear-gradient(to bottom, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px);
 }
 
-/* Graticule Readouts - "Zoomed" fonts */
 .graticule {
     position: absolute;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 10px; /* Zoomed */
+    font-size: 10px;
     font-weight: 800;
-    color: rgba(108, 139, 61, 0.6); /* Brighter */
+    color: rgba(108, 139, 61, 0.6);
     pointer-events: none;
     z-index: 2;
     text-transform: uppercase;
@@ -172,7 +175,7 @@
 
 .yScaleMark {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 10px; /* Zoomed */
+    font-size: 10px;
     font-weight: 700;
     color: rgba(108, 139, 61, 0.5);
 }
@@ -217,7 +220,14 @@
     color: white;
 }
 
-/* Scanline Effect */
+/* Fleet Wave Hover Styles */
+.fleetWaveContainer {
+    position: relative;
+    width: 100%;
+    height: 84px;
+    cursor: crosshair;
+}
+
 .scanline {
     position: absolute;
     top: 0;
@@ -236,9 +246,40 @@
     opacity: 0.5;
 }
 
-@media (max-width: 62em) {
+/* MOBILE REFINEMENTS - No changes to Desktop */
+@media (max-width: 48em) {
+    .dashboardRoot {
+        padding: 12px;
+        padding-bottom: 120px;
+    }
+
+    .headerGroupMobile {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 24px !important;
+    }
+
+    .headerWaveMobile {
+        margin-inline: 0 !important;
+        max-width: none !important;
+    }
+
+    .statusStackMobile {
+        align-items: center !important;
+        text-align: center;
+    }
+
     .commandDock {
-        width: 95%;
-        bottom: 12px;
+        width: 96%;
+        bottom: 8px;
+        padding: 10px 16px;
+    }
+
+    .traceContainer {
+        height: 160px;
+    }
+
+    .graticule {
+        font-size: 8px;
     }
 }
