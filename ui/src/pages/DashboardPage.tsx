@@ -225,6 +225,7 @@ function ArcMeter({
 
 /**
  * Vector Trace Analyzer: Normalized continuous signal for 7d and 24h.
+ * Calibrated so signal never exceeds [ 100 ] graticule.
  */
 function TelemetryTrace({ 
   points, 
@@ -248,9 +249,6 @@ function TelemetryTrace({
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
-  /**
-   * Time-Series Normalization: Fills gaps with zeroes to ensure a continuous line.
-   */
   const buckets = useMemo(() => {
     const hoursCount = windowMode === '7d' ? 168 : 24
     const result = []
@@ -260,7 +258,6 @@ function TelemetryTrace({
     for (let i = hoursCount - 1; i >= 0; i--) {
       const targetTime = new Date(now.getTime() - i * 60 * 60 * 1000)
       const targetIso = targetTime.toISOString().split(':')[0]
-      
       const match = points.find(p => p.bucket.startsWith(targetIso))
       
       const label = windowMode === '7d' 
@@ -277,12 +274,16 @@ function TelemetryTrace({
     return result
   }, [points, windowMode])
 
+  // Normalization: Map 0-max to 0-100 scale
+  const maxEvents = Math.max(...buckets.map(b => b.total), 5)
+  const normalize = (val: number) => (val / maxEvents) * 80 // Max out at 80% area
+
   const chartData = {
     labels: buckets.map(b => b.time),
     datasets: [
       {
         label: 'Signal',
-        data: buckets.map(b => b.total - b.failed),
+        data: buckets.map(b => normalize(b.total - b.failed)),
         borderColor: olive6,
         backgroundColor: 'rgba(108, 139, 61, 0.05)',
         borderWidth: 2,
@@ -292,7 +293,7 @@ function TelemetryTrace({
       },
       {
         label: 'Interference',
-        data: buckets.map(b => b.failed ? 18 : 0),
+        data: buckets.map(b => b.failed ? 90 : 0), // Hit 90% mark (just below 100)
         backgroundColor: 'rgba(142, 32, 24, 0.4)',
         borderColor: red8,
         borderWidth: 1,
@@ -307,7 +308,12 @@ function TelemetryTrace({
     maintainAspectRatio: false,
     animation: false,
     layout: {
-      padding: { left: 60, right: 60, top: 15, bottom: 15 }
+      padding: { 
+        left: 60, 
+        right: 60, 
+        top: 30, // SYNCED with yScale padding
+        bottom: 30 
+      }
     },
     plugins: { 
       legend: { display: false }, 
@@ -315,7 +321,7 @@ function TelemetryTrace({
     },
     scales: {
       x: { display: false },
-      y: { display: false, min: 0, max: 20 },
+      y: { display: false, min: 0, max: 100 },
     }
   }
 
@@ -384,7 +390,7 @@ function TelemetryTrace({
         </Stack>
       </Box>
 
-      <Box style={{ height: '100%', padding: '35px 0 10px 0' }}>
+      <Box style={{ height: '100%', padding: '0' }}>
         <Chart type="line" data={chartData as any} options={options as any} plugins={[phosphorGlowPlugin]} />
       </Box>
     </Box>
@@ -740,9 +746,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.healthy}{' '}
+                {deviceHealthSummary.total}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
-                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
+                Endpoint{deviceHealthSummary.total === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
