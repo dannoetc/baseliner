@@ -335,7 +335,7 @@ class AgentState:
     # Runtime subsystem diagnostics (best-effort).
     subsystem_status: dict[str, dict[str, object]] = field(default_factory=dict)
 
-    agent_version: str = "0.18.3"
+    agent_version: str = "0.19.1"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":

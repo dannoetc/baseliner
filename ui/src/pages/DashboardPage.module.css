@@ -117,14 +117,16 @@
     transform: translateX(4px);
 }
 
-/* Telemetry Trace (Logic Analyzer) Styles */
+/* Vector Trace Analyzer Styles */
 .traceContainer {
     position: relative;
-    height: 160px;
-    background: #0F1412; /* Theme Dark/BG */
-    border-radius: 8px;
+    height: 180px;
+    background: rgba(15, 20, 18, 0.88); /* Desaturated Charcoal */
+    backdrop-filter: blur(10px);
+    border-radius: 10px;
     overflow: hidden;
     cursor: crosshair;
+    border: 1px solid rgba(108, 139, 61, 0.2);
 }
 
 .traceGrid {
@@ -132,47 +134,83 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
-    background-size: 20px 20px;
+    background-size: 30px 30px;
     background-image: 
-        linear-gradient(to right, rgba(108, 139, 61, 0.05) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(108, 139, 61, 0.05) 1px, transparent 1px);
+        linear-gradient(to right, rgba(108, 139, 61, 0.08) 1.5px, transparent 1.5px),
+        linear-gradient(to bottom, rgba(108, 139, 61, 0.08) 1.5px, transparent 1.5px);
+}
+
+/* Graticule Readouts */
+.graticule {
+    position: absolute;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 8.5px;
+    font-weight: 700;
+    color: rgba(108, 139, 61, 0.4);
+    pointer-events: none;
+    z-index: 2;
+    text-transform: uppercase;
+}
+
+.graticuleTL { top: 8px; left: 10px; }
+.graticuleTR { top: 8px; right: 10px; }
+.graticuleBL { bottom: 8px; left: 10px; }
+.graticuleBR { bottom: 8px; right: 10px; }
+
+.yScale {
+    position: absolute;
+    right: 10px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 30px 0;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.yScaleMark {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 8px;
+    color: rgba(108, 139, 61, 0.3);
 }
 
 .scanningBar {
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 2px;
-    background: rgba(255, 255, 255, 0.3);
-    box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+    width: 1px;
+    background: rgba(255, 255, 255, 0.4);
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.6);
     pointer-events: none;
-    z-index: 5;
-    transition: left 0.05s linear;
+    z-index: 10;
+    will-change: left;
 }
 
 .traceHud {
     position: absolute;
-    top: 10px;
+    top: 15px;
     pointer-events: none;
-    z-index: 10;
-    background: rgba(15, 20, 18, 0.9);
-    border: 1px solid var(--mantine-color-olive-6);
-    padding: 4px 8px;
-    border-radius: 4px;
-    box-shadow: -2px 2px 10px rgba(0,0,0,0.5);
+    z-index: 20;
+    background: rgba(15, 20, 18, 0.95);
+    border: 1.5px solid var(--mantine-color-olive-6);
+    padding: 6px 10px;
+    border-radius: 6px;
+    box-shadow: -4px 4px 15px rgba(0,0,0,0.6);
+    will-change: left;
 }
 
 .traceHudLabel {
     font-family: 'IBM Plex Mono', monospace;
     font-size: 9px;
     font-weight: 800;
-    color: var(--mantine-color-olive-4);
-    text-transform: uppercase;
+    color: var(--mantine-color-olive-5);
+    letter-spacing: 0.5px;
 }
 
 .traceHudValue {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     color: white;
 }
@@ -187,13 +225,13 @@
     background: linear-gradient(
         to bottom,
         rgba(255, 255, 255, 0) 0%,
-        rgba(255, 255, 255, 0.05) 50%,
+        rgba(255, 255, 255, 0.03) 50%,
         rgba(255, 255, 255, 0) 100%
     );
     background-size: 100% 4px;
     pointer-events: none;
-    z-index: 3;
-    opacity: 0.5;
+    z-index: 5;
+    opacity: 0.4;
 }
 
 @media (max-width: 62em) {

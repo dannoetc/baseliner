@@ -116,6 +116,31 @@ const laserNeedlePlugin = {
 };
 
 /**
+ * Phosphor Glow Plugin for the Vector Trace Analyzer.
+ * Adds additive glow and subtle jitter to the signal line.
+ */
+const phosphorGlowPlugin = {
+  id: 'phosphorGlow',
+  beforeDatasetDraw(chart: any, args: any) {
+    const { ctx } = chart;
+    ctx.save();
+    // Use additive blending for that 'light on glass' feel
+    ctx.globalCompositeOperation = 'lighter';
+  },
+  afterDatasetDraw(chart: any, args: any) {
+    const { ctx } = chart;
+    const dataset = chart.getDatasetMeta(args.index);
+    
+    if (dataset.type === 'line') {
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = dataset.dataset.options.borderColor;
+      ctx.stroke(); // Draw again with shadow
+    }
+    ctx.restore();
+  }
+};
+
+/**
  * Arc Meter with 'War-Room' Red and laser line.
  */
 function ArcMeter({
@@ -182,18 +207,20 @@ function ArcMeter({
 }
 
 /**
- * Telemetry Signal Trace: Diagnostic Logic Analyzer for Operational Pulse.
- * Replaces the Waterfall with a grid-based signal trace.
+ * Vector Trace Analyzer: Refined high-performance diagnostic instrument.
  */
 function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick: (idx: number) => void }) {
-  const [mouseX, setMouseX] = useState<number | null>(null)
+  const scanBarRef = useRef<HTMLDivElement>(null)
+  const hudRef = useRef<HTMLDivElement>(null)
+  const hudTimeRef = useRef<HTMLDivElement>(null)
+  const hudDataRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
   const buckets = useMemo(() => {
-    return points.slice(-32).map((p: any) => ({
+    return points.slice(-40).map((p: any) => ({
       total: p.runs_total,
       failed: p.runs_failed,
       time: p.bucket ? p.bucket.split('T')[1]?.substring(0, 5) : '00:00'
@@ -207,19 +234,19 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
         label: 'Success Signal',
         data: buckets.map(b => b.total - b.failed),
         borderColor: olive6,
-        borderWidth: 2,
-        tension: 0.15,
+        borderWidth: 1.5,
+        tension: 0.2, // Jagged tension
         pointRadius: 0,
         fill: false,
       },
       {
-        label: 'Failure Spikes',
-        data: buckets.map(b => b.failed ? 20 : 0), // Spike height fixed for signal feel
+        label: 'Failure Interference',
+        data: buckets.map(b => b.failed ? 18 : 0),
         borderColor: red8,
         backgroundColor: red8,
-        borderWidth: 1.5,
+        borderWidth: 1,
         type: 'bar' as const,
-        barThickness: 2,
+        barThickness: 1.5,
       }
     ],
   }
@@ -227,60 +254,78 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
   const options = {
     responsive: true,
     maintainAspectRatio: false,
+    animation: false, // Performance
     plugins: { 
       legend: { display: false }, 
-      tooltip: { enabled: false } 
+      tooltip: { enabled: false },
     },
     scales: {
       x: { display: false },
       y: { display: false, min: 0, max: 20 },
-    },
-    onClick: (e: any, elements: any) => {
-      if (elements.length > 0) {
-        onSliceClick(elements[0].index)
-      }
     }
   }
 
-  const activeIdx = useMemo(() => {
-    if (mouseX === null || !containerRef.current) return null
-    const width = containerRef.current.clientWidth
-    return Math.floor((mouseX / width) * buckets.length)
-  }, [mouseX, buckets.length])
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!containerRef.current || !scanBarRef.current || !hudRef.current) return
+    const rect = containerRef.current.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const width = rect.width
+    const idx = Math.floor((x / width) * buckets.length)
+    const data = buckets[Math.max(0, Math.min(buckets.length - 1, idx))]
 
-  const hudData = activeIdx !== null ? buckets[activeIdx] : null
+    // Update DOM directly for performance (60fps)
+    scanBarRef.current.style.left = `${x}px`
+    scanBarRef.current.style.opacity = '1'
+    
+    hudRef.current.style.left = `${Math.min(x + 15, width - 120)}px`
+    hudRef.current.style.opacity = '1'
+    
+    if (hudTimeRef.current) hudTimeRef.current.innerText = `TIME // ${data.time}`
+    if (hudDataRef.current) hudDataRef.current.innerText = `SIG: ${data.total} | ERR: ${data.failed}`
+  }
 
   return (
     <Box 
       className={classes.traceContainer} 
       ref={containerRef}
-      onMouseMove={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect()
-        setMouseX(e.clientX - rect.left)
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => {
+        if (scanBarRef.current) scanBarRef.current.style.opacity = '0'
+        if (hudRef.current) hudRef.current.style.opacity = '0'
       }}
-      onMouseLeave={() => setMouseX(null)}
-      onClick={() => {
-        if (activeIdx !== null) onSliceClick(activeIdx)
+      onClick={(e) => {
+        const rect = containerRef.current!.getBoundingClientRect()
+        const x = e.clientX - rect.left
+        const idx = Math.floor((x / rect.width) * buckets.length)
+        onSliceClick(idx)
       }}
     >
       <div className={classes.traceGrid} />
       <div className={classes.scanline} />
       
-      {mouseX !== null && (
-        <div className={classes.scanningBar} style={{ left: mouseX }} />
-      )}
-      
-      {hudData && mouseX !== null && (
-        <Box className={classes.traceHud} style={{ left: Math.min(mouseX + 15, (containerRef.current?.clientWidth || 0) - 100) }}>
-          <Stack gap={0}>
-            <Text className={classes.traceHudLabel}>TIME // {hudData.time}</Text>
-            <Text className={classes.traceHudValue}>SIG: {hudData.total} | ERR: {hudData.failed}</Text>
-          </Stack>
-        </Box>
-      )}
+      {/* Graticules */}
+      <div className={`${classes.graticule} ${classes.graticuleTL}`}>MODE: SIGNAL_TRACE_V2</div>
+      <div className={`${classes.graticule} ${classes.graticuleTR}`}>SMPL: 32ms / DIV</div>
+      <div className={`${classes.graticule} ${classes.graticuleBL}`}>SRC: FLEET_TELEMETRY</div>
+      <div className={`${classes.graticule} ${classes.graticuleBR}`}>REF: 783131DC</div>
 
-      <Box style={{ height: '100%', padding: '10px 0' }}>
-        <Chart type="line" data={chartData as any} options={options as any} />
+      <div className={classes.yScale}>
+        <div className={classes.yScaleMark}>[ 100 ]</div>
+        <div className={classes.yScaleMark}>[ 50 ]</div>
+        <div className={classes.yScaleMark}>[ 00 ]</div>
+      </div>
+
+      <div ref={scanBarRef} className={classes.scanningBar} style={{ opacity: 0 }} />
+      
+      <Box ref={hudRef} className={classes.traceHud} style={{ opacity: 0 }}>
+        <Stack gap={0}>
+          <Text ref={hudTimeRef} className={classes.traceHudLabel} />
+          <Text ref={hudDataRef} className={classes.traceHudValue} />
+        </Stack>
+      </Box>
+
+      <Box style={{ height: '100%', padding: '20px 0' }}>
+        <Chart type="line" data={chartData as any} options={options as any} plugins={[phosphorGlowPlugin]} />
       </Box>
     </Box>
   )
@@ -679,7 +724,7 @@ export default function DashboardPage() {
             <Group justify="space-between" mb="md">
               <Stack gap={2}>
                 <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Operational Pulse</Text>
-                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Signal Trace Instrument</Text>
+                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Vector Trace Analyzer</Text>
               </Stack>
               <Select
                 size="xs"
@@ -697,7 +742,7 @@ export default function DashboardPage() {
                 onSliceClick={(idx) => setPulseModalOpened(true)} 
               />
             ) : (
-              <Group justify="center" h={140}><Loader size="sm" color="olive" /></Group>
+              <Group justify="center" h={180}><Loader size="sm" color="olive" /></Group>
             )}
           </Card>
 
