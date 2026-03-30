@@ -224,8 +224,7 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Normalized continuous signal for 7d and 24h.
- * Calibrated so signal never exceeds [ 100 ] graticule.
+ * Vector Trace Analyzer: Refined with dynamic line weights for 7d view.
  */
 function TelemetryTrace({ 
   points, 
@@ -274,9 +273,8 @@ function TelemetryTrace({
     return result
   }, [points, windowMode])
 
-  // Normalization: Map 0-max to 0-100 scale
   const maxEvents = Math.max(...buckets.map(b => b.total), 5)
-  const normalize = (val: number) => (val / maxEvents) * 80 // Max out at 80% area
+  const normalize = (val: number) => (val / maxEvents) * 80
 
   const chartData = {
     labels: buckets.map(b => b.time),
@@ -286,19 +284,21 @@ function TelemetryTrace({
         data: buckets.map(b => normalize(b.total - b.failed)),
         borderColor: olive6,
         backgroundColor: 'rgba(108, 139, 61, 0.05)',
-        borderWidth: 2,
+        // BUMP Weight for 7d to prevent skinniness
+        borderWidth: windowMode === '7d' ? 2.5 : 2.0,
         stepped: true as const,
         pointRadius: 0,
         fill: true,
       },
       {
         label: 'Interference',
-        data: buckets.map(b => b.failed ? 90 : 0), // Hit 90% mark (just below 100)
+        data: buckets.map(b => b.failed ? 90 : 0),
         backgroundColor: 'rgba(142, 32, 24, 0.4)',
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: windowMode === '7d' ? 2 : 6,
+        // BUMP Thickness for 7d spikes
+        barThickness: windowMode === '7d' ? 4 : 8,
       }
     ],
   }
@@ -308,12 +308,7 @@ function TelemetryTrace({
     maintainAspectRatio: false,
     animation: false,
     layout: {
-      padding: { 
-        left: 60, 
-        right: 60, 
-        top: 30, // SYNCED with yScale padding
-        bottom: 30 
-      }
+      padding: { left: 60, right: 60, top: 30, bottom: 30 }
     },
     plugins: { 
       legend: { display: false }, 
