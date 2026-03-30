@@ -1401,6 +1401,7 @@ def run_once(
             "summary": {
                 "run_kind": "heartbeat",
                 "reason": "policy_not_modified_quick",
+                "policy_fresh": True,
                 "validation_mode": "quick",
                 "policy_etag": policy_etag,
                 "items_total": 0,
@@ -2268,6 +2269,7 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
             "run_kind": "heartbeat",
             "duration_ms": duration_ms,
             "policy_changed": bool(policy_changed),
+            "policy_fresh": bool(effective_hash) and not bool(policy_changed),
             "policy_cache": "not_modified" if policy_not_modified else "fetched",
             "policy_etag": policy_etag,
             "items_total": 0,

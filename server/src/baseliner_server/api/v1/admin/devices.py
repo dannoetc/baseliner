@@ -2698,6 +2698,12 @@ def debug_device_bundle(
         if age_s is None or age_s > int(stale_after_seconds):
             return False
         summary = run_summary or {}
+        marker = summary.get("policy_fresh")
+        if isinstance(marker, bool):
+            if marker:
+                return True
+        elif str(marker or "").strip().lower() in {"1", "true", "yes"}:
+            return True
         reason = str(summary.get("reason") or "").strip().lower()
         cache = str(summary.get("policy_cache") or "").strip().lower()
         return reason == "policy_not_modified" or cache == "not_modified"
@@ -3186,6 +3192,12 @@ def list_devices(
         if age_s is None or age_s > int(stale_after_seconds):
             return False
         summary = run_summary or {}
+        marker = summary.get("policy_fresh")
+        if isinstance(marker, bool):
+            if marker:
+                return True
+        elif str(marker or "").strip().lower() in {"1", "true", "yes"}:
+            return True
         reason = str(summary.get("reason") or "").strip().lower()
         cache = str(summary.get("policy_cache") or "").strip().lower()
         return reason == "policy_not_modified" or cache == "not_modified"

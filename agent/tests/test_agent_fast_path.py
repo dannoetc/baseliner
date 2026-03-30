@@ -155,6 +155,7 @@ def test_run_once_fast_path_posts_to_device_reports(monkeypatch, tmp_path: Path)
     assert payload["run_kind"] == "heartbeat"
     assert payload["items"] == []
     assert payload["summary"]["reason"] == "policy_not_modified_quick"
+    assert payload["summary"]["policy_fresh"] is True
     assert payload["summary"]["validation_mode"] == "quick"
     assert "kind" not in payload
     assert state.saved is True

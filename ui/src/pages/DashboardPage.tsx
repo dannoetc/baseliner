@@ -15,7 +15,7 @@ import {
   Loader,
 } from '@mantine/core'
 import classes from './DashboardPage.module.css'
-import { Line, Doughnut } from 'react-chartjs-2'
+import { Chart, Doughnut } from 'react-chartjs-2'
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -80,7 +80,6 @@ const resolveCssColor = (name: string, fallback: string) => {
 
 /**
  * Custom Chart.js plugin to draw a sleek laser line (needle) across the arc.
- * Upgraded with higher desaturated desaturated intensity and desaturated 'War-Room' desaturated desaturated desaturated desaturated red desaturated desaturated support.
  */
 const laserNeedlePlugin = {
   id: 'laserNeedle',
@@ -130,7 +129,6 @@ function ArcMeter({
   subLabel: string
   color?: 'olive' | 'orange' | 'red'
 }) {
-  // Use desaturated red.8 for 'War-Room Red'
   const arcColor = color === 'red' 
     ? resolveCssColor('--mantine-color-red-8', '#8e2018') 
     : resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
@@ -184,51 +182,105 @@ function ArcMeter({
 }
 
 /**
- * Signal Waterfall with hover tooltips and scanline effect.
+ * Telemetry Signal Trace: Diagnostic Logic Analyzer for Operational Pulse.
+ * Replaces the Waterfall with a grid-based signal trace.
  */
-function SignalWaterfall({ points }: { points: any[] }) {
+function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick: (idx: number) => void }) {
+  const [mouseX, setMouseX] = useState<number | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  
+  const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
+  const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
+  
   const buckets = useMemo(() => {
-    const b = Array(24).fill(0).map(() => ({ count: 0, intensity: 0, time: '' }))
-    points.slice(-24).forEach((p: any, i) => {
-      if (b[i]) {
-        b[i].count = p.runs_total
-        b[i].intensity = Math.min(1, p.runs_total / 12)
-        b[i].time = p.bucket ? p.bucket.split('T')[1]?.substring(0, 5) : `${i}:00`
-      }
-    })
-    return b
+    return points.slice(-32).map((p: any) => ({
+      total: p.runs_total,
+      failed: p.runs_failed,
+      time: p.bucket ? p.bucket.split('T')[1]?.substring(0, 5) : '00:00'
+    }))
   }, [points])
 
+  const chartData = {
+    labels: buckets.map(b => b.time),
+    datasets: [
+      {
+        label: 'Success Signal',
+        data: buckets.map(b => b.total - b.failed),
+        borderColor: olive6,
+        borderWidth: 2,
+        tension: 0.15,
+        pointRadius: 0,
+        fill: false,
+      },
+      {
+        label: 'Failure Spikes',
+        data: buckets.map(b => b.failed ? 20 : 0), // Spike height fixed for signal feel
+        borderColor: red8,
+        backgroundColor: red8,
+        borderWidth: 1.5,
+        type: 'bar' as const,
+        barThickness: 2,
+      }
+    ],
+  }
+
+  const options = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { 
+      legend: { display: false }, 
+      tooltip: { enabled: false } 
+    },
+    scales: {
+      x: { display: false },
+      y: { display: false, min: 0, max: 20 },
+    },
+    onClick: (e: any, elements: any) => {
+      if (elements.length > 0) {
+        onSliceClick(elements[0].index)
+      }
+    }
+  }
+
+  const activeIdx = useMemo(() => {
+    if (mouseX === null || !containerRef.current) return null
+    const width = containerRef.current.clientWidth
+    return Math.floor((mouseX / width) * buckets.length)
+  }, [mouseX, buckets.length])
+
+  const hudData = activeIdx !== null ? buckets[activeIdx] : null
+
   return (
-    <Box style={{ position: 'relative' }}>
+    <Box 
+      className={classes.traceContainer} 
+      ref={containerRef}
+      onMouseMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        setMouseX(e.clientX - rect.left)
+      }}
+      onMouseLeave={() => setMouseX(null)}
+      onClick={() => {
+        if (activeIdx !== null) onSliceClick(activeIdx)
+      }}
+    >
+      <div className={classes.traceGrid} />
       <div className={classes.scanline} />
-      <Box className={classes.waterfallContainer} h={140} py="md">
-        {buckets.map((b, i) => (
-          <MantineTooltip
-            key={i}
-            label={`[ ${b.time} ] >> ${b.count} SIGNAL EVENTS`}
-            withArrow
-            position="top"
-            transitionProps={{ transition: 'pop', duration: 100 }}
-          >
-            <Box className={classes.waterfallColumn}>
-              {Array(8).fill(0).map((_, j) => {
-                const isActive = b.intensity * 8 > j
-                return (
-                  <Box
-                    key={j}
-                    className={classes.waterfallCell}
-                    style={{
-                      backgroundColor: isActive 
-                        ? `rgba(108, 139, 61, ${0.3 + (j / 8)})` 
-                        : 'var(--mantine-color-gray-1)'
-                    }}
-                  />
-                )
-              })}
-            </Box>
-          </MantineTooltip>
-        ))}
+      
+      {mouseX !== null && (
+        <div className={classes.scanningBar} style={{ left: mouseX }} />
+      )}
+      
+      {hudData && mouseX !== null && (
+        <Box className={classes.traceHud} style={{ left: Math.min(mouseX + 15, (containerRef.current?.clientWidth || 0) - 100) }}>
+          <Stack gap={0}>
+            <Text className={classes.traceHudLabel}>TIME // {hudData.time}</Text>
+            <Text className={classes.traceHudValue}>SIG: {hudData.total} | ERR: {hudData.failed}</Text>
+          </Stack>
+        </Box>
+      )}
+
+      <Box style={{ height: '100%', padding: '10px 0' }}>
+        <Chart type="line" data={chartData as any} options={options as any} />
       </Box>
     </Box>
   )
@@ -282,7 +334,7 @@ function SteppedPulse({
 
   return (
     <Box style={{ width: '100%', height, position: 'relative' }}>
-      <Line data={data} options={options} />
+      <Chart type="line" data={data as any} options={options as any} />
     </Box>
   )
 }
@@ -307,7 +359,6 @@ function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id
         {runs.map((run, idx) => {
           const heightPercent = Math.max(15, (run.durationSeconds / maxDuration) * 100)
           const isFailed = ['failed', 'error', 'unhealthy', 'critical'].includes(run.status.toLowerCase())
-          // desaturated desaturated desaturated desaturated red desaturated desaturated desaturated red.8 desaturated for desaturated failed
           const color = isFailed ? 'var(--mantine-color-red-8)' : 'var(--mantine-color-olive-5)'
           const recencyOpacity = Math.max(0.2, 1 - (idx / runs.length))
           
@@ -628,7 +679,7 @@ export default function DashboardPage() {
             <Group justify="space-between" mb="md">
               <Stack gap={2}>
                 <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Operational Pulse</Text>
-                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Signal Waterfall (24h)</Text>
+                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Signal Trace Instrument</Text>
               </Stack>
               <Select
                 size="xs"
@@ -641,7 +692,10 @@ export default function DashboardPage() {
             </Group>
 
             {pulseData ? (
-              <SignalWaterfall points={pulseData.points} />
+              <TelemetryTrace 
+                points={pulseData.points} 
+                onSliceClick={(idx) => setPulseModalOpened(true)} 
+              />
             ) : (
               <Group justify="center" h={140}><Loader size="sm" color="olive" /></Group>
             )}
