@@ -583,7 +583,7 @@ export default function DashboardPage() {
 
     const [devicesResult, runsResult, triageResult, pulseResult] = await Promise.allSettled([
       fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
-      api.listRuns({ limit: 80 }),
+      api.listRuns({ limit: 100 }),
       api.listIncidentCenterIncidents({ window: pulseWindow, status: 'active', limit: 100 }),
       api.getDashboardPulse({ window: pulseWindow }),
     ])
@@ -644,10 +644,12 @@ export default function DashboardPage() {
   }, [runs])
 
   const sparkMetrics = useMemo(() => {
-    const counts = Array(20).fill(0)
-    runs.slice(0, 100).forEach(r => {
-      const idx = Math.floor(Math.random() * 20)
-      counts[idx]++
+    const counts = Array(24).fill(0)
+    const now = new Date()
+    runs.forEach(r => {
+      const diffMs = now.getTime() - new Date(r.started_at).getTime()
+      const hourIdx = 23 - Math.floor(diffMs / (1000 * 60 * 60))
+      if (hourIdx >= 0 && hourIdx < 24) counts[hourIdx]++
     })
     return counts
   }, [runs])
@@ -695,9 +697,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.healthy}{' '}
+                {deviceHealthSummary.total}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
-                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
+                Endpoint{deviceHealthSummary.total === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
