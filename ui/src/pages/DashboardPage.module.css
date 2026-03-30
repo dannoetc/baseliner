@@ -117,16 +117,16 @@
     transform: translateX(4px);
 }
 
-/* Vector Trace Analyzer Styles */
+/* Vector Trace Analyzer Styles - "Zoomed" Refinement */
 .traceContainer {
     position: relative;
-    height: 180px;
-    background: rgba(15, 20, 18, 0.88); /* Desaturated Charcoal */
-    backdrop-filter: blur(10px);
-    border-radius: 10px;
+    height: 200px; /* Increased Height */
+    background: rgba(15, 20, 18, 0.92); /* Darker, slightly more solid */
+    backdrop-filter: blur(12px);
+    border-radius: 12px;
     overflow: hidden;
     cursor: crosshair;
-    border: 1px solid rgba(108, 139, 61, 0.2);
+    border: 1.5px solid rgba(108, 139, 61, 0.25);
 }
 
 .traceGrid {
@@ -134,45 +134,47 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
-    background-size: 30px 30px;
+    background-size: 40px 40px; /* Larger Grid */
     background-image: 
-        linear-gradient(to right, rgba(108, 139, 61, 0.08) 1.5px, transparent 1.5px),
-        linear-gradient(to bottom, rgba(108, 139, 61, 0.08) 1.5px, transparent 1.5px);
+        linear-gradient(to right, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px),
+        linear-gradient(to bottom, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px);
 }
 
-/* Graticule Readouts */
+/* Graticule Readouts - "Zoomed" fonts */
 .graticule {
     position: absolute;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 8.5px;
-    font-weight: 700;
-    color: rgba(108, 139, 61, 0.4);
+    font-size: 10px; /* Zoomed */
+    font-weight: 800;
+    color: rgba(108, 139, 61, 0.6); /* Brighter */
     pointer-events: none;
     z-index: 2;
     text-transform: uppercase;
+    letter-spacing: 0.5px;
 }
 
-.graticuleTL { top: 8px; left: 10px; }
-.graticuleTR { top: 8px; right: 10px; }
-.graticuleBL { bottom: 8px; left: 10px; }
-.graticuleBR { bottom: 8px; right: 10px; }
+.graticuleTL { top: 10px; left: 12px; }
+.graticuleTR { top: 10px; right: 12px; }
+.graticuleBL { bottom: 10px; left: 12px; }
+.graticuleBR { bottom: 10px; right: 12px; }
 
 .yScale {
     position: absolute;
-    right: 10px;
+    right: 12px;
     height: 100%;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 30px 0;
+    padding: 35px 0;
     pointer-events: none;
     z-index: 2;
 }
 
 .yScaleMark {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 8px;
-    color: rgba(108, 139, 61, 0.3);
+    font-size: 10px; /* Zoomed */
+    font-weight: 700;
+    color: rgba(108, 139, 61, 0.5);
 }
 
 .scanningBar {
@@ -180,8 +182,8 @@
     top: 0;
     bottom: 0;
     width: 1px;
-    background: rgba(255, 255, 255, 0.4);
-    box-shadow: 0 0 10px rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.7);
     pointer-events: none;
     z-index: 10;
     will-change: left;
@@ -189,28 +191,28 @@
 
 .traceHud {
     position: absolute;
-    top: 15px;
+    top: 20px;
     pointer-events: none;
     z-index: 20;
-    background: rgba(15, 20, 18, 0.95);
-    border: 1.5px solid var(--mantine-color-olive-6);
-    padding: 6px 10px;
-    border-radius: 6px;
-    box-shadow: -4px 4px 15px rgba(0,0,0,0.6);
+    background: rgba(15, 20, 18, 0.98);
+    border: 2px solid var(--mantine-color-olive-6);
+    padding: 8px 12px;
+    border-radius: 8px;
+    box-shadow: -6px 6px 20px rgba(0,0,0,0.7);
     will-change: left;
 }
 
 .traceHudLabel {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 800;
     color: var(--mantine-color-olive-5);
-    letter-spacing: 0.5px;
+    letter-spacing: 1px;
 }
 
 .traceHudValue {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
     color: white;
 }
@@ -225,13 +227,13 @@
     background: linear-gradient(
         to bottom,
         rgba(255, 255, 255, 0) 0%,
-        rgba(255, 255, 255, 0.03) 50%,
+        rgba(255, 255, 255, 0.04) 50%,
         rgba(255, 255, 255, 0) 100%
     );
-    background-size: 100% 4px;
+    background-size: 100% 6px;
     pointer-events: none;
     z-index: 5;
-    opacity: 0.4;
+    opacity: 0.5;
 }
 
 @media (max-width: 62em) {

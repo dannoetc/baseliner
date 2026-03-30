@@ -117,14 +117,12 @@ const laserNeedlePlugin = {
 
 /**
  * Phosphor Glow Plugin for the Vector Trace Analyzer.
- * Adds additive glow and subtle jitter to the signal line.
  */
 const phosphorGlowPlugin = {
   id: 'phosphorGlow',
   beforeDatasetDraw(chart: any, args: any) {
     const { ctx } = chart;
     ctx.save();
-    // Use additive blending for that 'light on glass' feel
     ctx.globalCompositeOperation = 'lighter';
   },
   afterDatasetDraw(chart: any, args: any) {
@@ -132,9 +130,9 @@ const phosphorGlowPlugin = {
     const dataset = chart.getDatasetMeta(args.index);
     
     if (dataset.type === 'line') {
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 10;
       ctx.shadowColor = dataset.dataset.options.borderColor;
-      ctx.stroke(); // Draw again with shadow
+      ctx.stroke(); 
     }
     ctx.restore();
   }
@@ -207,9 +205,21 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Refined high-performance diagnostic instrument.
+ * Vector Trace Analyzer: Unified 'Stepped' Trace with dynamic graticules.
  */
-function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick: (idx: number) => void }) {
+function TelemetryTrace({ 
+  points, 
+  onSliceClick,
+  status,
+  window,
+  fleetCount
+}: { 
+  points: any[]; 
+  onSliceClick: (idx: number) => void;
+  status: string;
+  window: string;
+  fleetCount: number;
+}) {
   const scanBarRef = useRef<HTMLDivElement>(null)
   const hudRef = useRef<HTMLDivElement>(null)
   const hudTimeRef = useRef<HTMLDivElement>(null)
@@ -231,22 +241,22 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
     labels: buckets.map(b => b.time),
     datasets: [
       {
-        label: 'Success Signal',
+        label: 'Signal',
         data: buckets.map(b => b.total - b.failed),
         borderColor: olive6,
-        borderWidth: 1.5,
-        tension: 0.2, // Jagged tension
+        borderWidth: 2,
+        stepped: true as const, // Brand Consistency
         pointRadius: 0,
         fill: false,
       },
       {
-        label: 'Failure Interference',
+        label: 'Interference',
         data: buckets.map(b => b.failed ? 18 : 0),
+        backgroundColor: 'rgba(142, 32, 24, 0.4)', // Faded Red Block
         borderColor: red8,
-        backgroundColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: 1.5,
+        barThickness: 6, // Wider blocks
       }
     ],
   }
@@ -254,7 +264,7 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
   const options = {
     responsive: true,
     maintainAspectRatio: false,
-    animation: false, // Performance
+    animation: false,
     plugins: { 
       legend: { display: false }, 
       tooltip: { enabled: false },
@@ -273,11 +283,10 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
     const idx = Math.floor((x / width) * buckets.length)
     const data = buckets[Math.max(0, Math.min(buckets.length - 1, idx))]
 
-    // Update DOM directly for performance (60fps)
     scanBarRef.current.style.left = `${x}px`
     scanBarRef.current.style.opacity = '1'
     
-    hudRef.current.style.left = `${Math.min(x + 15, width - 120)}px`
+    hudRef.current.style.left = `${Math.min(x + 15, width - 140)}px`
     hudRef.current.style.opacity = '1'
     
     if (hudTimeRef.current) hudTimeRef.current.innerText = `TIME // ${data.time}`
@@ -303,11 +312,19 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
       <div className={classes.traceGrid} />
       <div className={classes.scanline} />
       
-      {/* Graticules */}
-      <div className={`${classes.graticule} ${classes.graticuleTL}`}>MODE: SIGNAL_TRACE_V2</div>
-      <div className={`${classes.graticule} ${classes.graticuleTR}`}>SMPL: 32ms / DIV</div>
-      <div className={`${classes.graticule} ${classes.graticuleBL}`}>SRC: FLEET_TELEMETRY</div>
-      <div className={`${classes.graticule} ${classes.graticuleBR}`}>REF: 783131DC</div>
+      {/* Dynamic Readouts */}
+      <div className={`${classes.graticule} ${classes.graticuleTL}`}>
+        STATUS: {status === 'Stable' ? 'SIGNAL_LOCKED' : status.toUpperCase()}
+      </div>
+      <div className={`${classes.graticule} ${classes.graticuleTR}`}>
+        WINDOW: {window.toUpperCase()}_REALTIME
+      </div>
+      <div className={`${classes.graticule} ${classes.graticuleBL}`}>
+        FLEET: {fleetCount}_ENDPOINTS
+      </div>
+      <div className={`${classes.graticule} ${classes.graticuleBR}`}>
+        DOMAIN: BASELINER.ONLINE
+      </div>
 
       <div className={classes.yScale}>
         <div className={classes.yScaleMark}>[ 100 ]</div>
@@ -324,7 +341,7 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
         </Stack>
       </Box>
 
-      <Box style={{ height: '100%', padding: '20px 0' }}>
+      <Box style={{ height: '100%', padding: '30px 0 10px 0' }}>
         <Chart type="line" data={chartData as any} options={options as any} plugins={[phosphorGlowPlugin]} />
       </Box>
     </Box>
@@ -739,10 +756,13 @@ export default function DashboardPage() {
             {pulseData ? (
               <TelemetryTrace 
                 points={pulseData.points} 
-                onSliceClick={(idx) => setPulseModalOpened(true)} 
+                onSliceClick={(idx) => setPulseModalOpened(true)}
+                status={fleetStatus}
+                window={pulseWindow}
+                fleetCount={deviceHealthSummary.total}
               />
             ) : (
-              <Group justify="center" h={180}><Loader size="sm" color="olive" /></Group>
+              <Group justify="center" h={200}><Loader size="sm" color="olive" /></Group>
             )}
           </Card>
 
