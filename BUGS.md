@@ -51,6 +51,150 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260330-002
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-30 19:18 UTC`
+- Last updated: `2026-03-30 19:25 UTC`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `device health / agent heartbeat / admin devices API`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Devices re-enter `stale apply` even after multiple no-change runs succeed.
+- The latest visible run on `/api/v1/admin/devices` is a fresh successful `heartbeat`, but `health.reason` still returns `stale apply`.
+- Operators see active devices marked as stale roughly once the last full `apply` ages past the 30-minute staleness window.
+
+#### Reproduction
+1. Let a device complete a successful full `apply` run.
+2. Allow subsequent no-change agent cycles to take the quick path (`run_kind = "heartbeat"`).
+3. Wait until the last successful `apply` run is older than the `stale_after_seconds` threshold (`1800` by default).
+4. Call `GET /api/v1/admin/devices?include_health=true` for the tenant.
+5. Observe `last_run.kind = "heartbeat"` with a recent timestamp, but `health.reason = "stale apply"`.
+
+#### Evidence
+- Live DB Check read on `2026-03-30 19:18 UTC` for tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` showed:
+  - `DESKTOP-FTVVO4A`
+    - `last_run.kind = "heartbeat"`
+    - `last_run.started_at = 2026-03-30T19:16:23.641679Z`
+    - `last_run.status = "succeeded"`
+    - `last_run.summary.reason = "policy_not_modified_quick"`
+    - `health.last_run_at = 2026-03-30T18:46:17.337367Z`
+    - `health.run_age_seconds = 1960`
+    - `health.reason = "stale apply"`
+  - `DESKTOP-B0L3E30`
+    - `last_run.kind = "heartbeat"`
+    - `last_run.started_at = 2026-03-30T19:04:00.892015Z`
+    - `last_run.status = "succeeded"`
+    - `last_run.summary.reason = "policy_not_modified_quick"`
+    - `health.last_run_at = 2026-03-30T18:45:59.098095Z`
+    - `health.run_age_seconds = 1978`
+    - `health.reason = "stale apply"`
+- Server health logic in `server/src/baseliner_server/api/v1/admin/devices.py` only accepts a heartbeat override when:
+  - `summary.reason == "policy_not_modified"`
+  - or `summary.policy_cache == "not_modified"`
+- Agent quick-path heartbeat payload in `agent/src/baseliner_agent/agent.py` sends:
+  - `summary.reason = "policy_not_modified_quick"`
+  - and does not send `summary.policy_cache`
+
+#### Impact
+- Device health is misclassified on stable tenants with unchanged policy.
+- Operators lose trust in the stale/offline signal because healthy, current devices drift back to warning state.
+- Any workflow that filters or prioritizes by stale device health can overstate operational risk.
+
+#### Root Cause
+- The agent and server disagree on the heartbeat freshness contract.
+- The server’s `_heartbeat_confirms_fresh_policy(...)` helper only treats heartbeats as freshness-proof if the summary contains exact legacy markers.
+- The newer quick-run heartbeat path uses `reason = "policy_not_modified_quick"` and omits `policy_cache`, so the override never fires once the last full `apply` ages out.
+
+#### Next Step
+- Update the server heartbeat freshness check to accept the quick-run reason (or normalize onto a shared explicit freshness marker), then add regression coverage for the live `policy_not_modified_quick` case.
+
+### BUG-20260330-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-30 18:10 UTC`
+- Last updated: `2026-03-30 18:41 UTC`
+- Reported by: `operator stack recovery`
+- Owner: `codex`
+- Area: `control-plane deploy / OIDC runtime / tenant release workflow`
+- Environment: `control-plane host + DB Check prod instance inst-783131dc`
+
+#### Symptoms
+- `deploy_baseliner.sh --mode control-plane` could leave `baseliner.online` and `keycloak.baseliner.online` down even though OIDC remained enabled.
+- The script reported `Missing CONTROL_BITWARDEN_ACCESS_TOKEN_FILE path: /etc/baseliner/secrets/control_bitwarden_access_token` even though the file existed on the host.
+- `scripts/release_instance_images.sh` failed during the k3s import step with `permission denied` on `/run/k3s/containerd/containerd.sock`.
+- Result: the control-plane edge was returning `521`, Keycloak discovery returned `521`, and DB Check remained on the older immutable image tag `release-3913baa7-20260330175045`.
+
+#### Reproduction
+1. Run `./deploy_baseliner.sh --mode control-plane` as the normal host user.
+2. Observe that control-plane mode does not include the `oidc` profile, so Keycloak is not part of the managed service set even when `CONTROL_OIDC_ENABLED=true`.
+3. Observe that the script tries to read `CONTROL_BITWARDEN_ACCESS_TOKEN_FILE` directly from `/etc/baseliner/secrets/...` and misreports the root-owned path as missing because the directory is not traversable by the calling user.
+4. Run `./scripts/release_instance_images.sh --environment prod --instance-id inst-783131dc`.
+5. Observe `k3s ctr images import` fail with `dial unix /run/k3s/containerd/containerd.sock: connect: permission denied`.
+
+#### Evidence
+- `curl -sk https://baseliner.online/api/healthz` returned `521` before recovery and `200` after recovery.
+- `curl -sk https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` returned `521` before recovery and `200` after recovery.
+- `sudo -n stat -c '%A %U:%G %n' /etc/baseliner/secrets /etc/baseliner/secrets/control_bitwarden_access_token` showed:
+  - `/etc/baseliner/secrets` -> `drwx------ baseliner:baseliner`
+  - `control_bitwarden_access_token` -> `-r-------- baseliner:baseliner`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 get deploy ... -o jsonpath=...` showed DB Check on:
+  - `baseliner-api:release-3913baa7-20260330175045`
+  - `baseliner-ui:release-3913baa7-20260330175045`
+- Post-fix rollout output reported:
+  - `failed: 0`
+  - updated instance `inst-783131dc`
+  - rollout defaults set to `baseliner-api:release-9e601440-20260330183747`
+  - rollout defaults set to `baseliner-ui:release-9e601440-20260330183747`
+
+#### Impact
+- Control-plane API and login were unavailable from the public edge.
+- Keycloak stayed outside the normal control-plane deploy path despite production OIDC being enabled.
+- Standard DB Check rollout commands failed on this host unless the operator knew to work around k3s permissions manually.
+- DB Check lagged behind the intended `HEAD`-derived immutable release tag until the stack and release workflow were repaired.
+
+#### Root Cause
+- `deploy_baseliner.sh` resolved Bitwarden secrets too late and did not export `.env` defaults into the shell before compose actions.
+- The same deploy script omitted the `oidc` profile and did not keep Keycloak in the control-plane service set when `CONTROL_OIDC_ENABLED=true`.
+- The secret reader treated an unreadable root-owned secret path as missing instead of using a root-readable fallback.
+- `scripts/release_instance_images.sh` assumed `k3s ctr` was directly accessible to the invoking user, which is false on this host.
+
+#### Resolution
+- Updated `deploy_baseliner.sh` to export resolved `.env` defaults before compose actions, include `--profile oidc` automatically when control-plane OIDC is enabled, and start only the control-plane service set plus Keycloak when required.
+- Updated `deploy_baseliner.sh` secret-file handling to read root-owned `_FILE` secrets through `sudo -n` when the current user cannot traverse the directory.
+- Updated `scripts/release_instance_images.sh` to retry `k3s` operations through `sudo -n` when the direct call fails with `permission denied`.
+- Added regression coverage in:
+  - `tests/test_deploy_baseliner_script.py`
+  - `control-plane/tests/test_release_instance_images_script.py`
+- Restored the host stack with `./deploy_baseliner.sh --mode control-plane`.
+- Rolled DB Check through the standard release path to:
+  - `baseliner-api:release-9e601440-20260330183747`
+  - `baseliner-ui:release-9e601440-20260330183747`
+
+#### Verification
+- `bash -n /opt/baseliner/deploy_baseliner.sh`
+- `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q tests/test_deploy_baseliner_script.py control-plane/tests/test_release_instance_images_script.py -k 'sudo_fallback or deploy_script'`
+- `./deploy_baseliner.sh --mode control-plane`
+- `curl -sk https://baseliner.online/api/healthz` -> `200`
+- `curl -sk https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` -> `200`
+- `./scripts/release_instance_images.sh --environment prod --instance-id inst-783131dc --reason 'Roll forward DB Check after control-plane stack recovery' --skip-build --tag-suffix 9e601440-20260330183747`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 rollout status deploy/baseliner-dbcheck1771548489-api --timeout=120s`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 rollout status deploy/baseliner-dbcheck1771548489-ui --timeout=120s`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 rollout status deploy/baseliner-dbcheck1771548489-integration-worker --timeout=120s`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 get deploy ... -o jsonpath=...` confirmed:
+  - `baseliner-dbcheck1771548489-api` -> `baseliner-api:release-9e601440-20260330183747`
+  - `baseliner-dbcheck1771548489-ui` -> `baseliner-ui:release-9e601440-20260330183747`
+  - `baseliner-dbcheck1771548489-integration-worker` -> `baseliner-api:release-9e601440-20260330183747`
+- Control-plane instance detail for `inst-783131dc` now shows:
+  - `syncStatus: synced`
+  - `lastSyncAt: 2026-03-30T18:40:24Z`
+
+---
+
 ### BUG-20260328-001
 
 - Status: `resolved`

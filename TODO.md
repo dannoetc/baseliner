@@ -356,6 +356,18 @@ Backlog for deferred engineering follow-ups.
 
 ## UX Notes Follow-ups
 
+- [ ] Fix stale-apply misclassification for quick no-change heartbeats
+  - Scope:
+    - align the server heartbeat freshness override with the agent quick-run contract
+    - treat `policy_not_modified_quick` as freshness-proof, or add a shared explicit summary marker instead of string-matching legacy reasons
+    - add regression coverage on `GET /api/v1/admin/devices` for recent successful heartbeat runs after the last full `apply` ages past the stale threshold
+  - Context:
+    - tracked in `BUG-20260330-002`
+    - live DB Check evidence on `2026-03-30` showed both tenant devices returning fresh successful `heartbeat` runs while `health.reason` still reported `stale apply`
+  - Acceptance:
+    - recent successful no-change heartbeats keep health out of `stale apply`
+    - the device list and device detail health summaries stay consistent with the latest qualifying run semantics
+
 - [ ] Track remediation recommendation scale/telemetry follow-ups after the 2026-03-14 delta review
   - Scope:
     - move package recommendation matching off the full active-policy Python scan

@@ -93,13 +93,34 @@ control_api_request() {
 
 k3s_image_present() {
   local image="$1"
-  k3s ctr images ls -q | grep -Fx "${image}" >/dev/null 2>&1 \
-    || k3s ctr images ls -q | grep -Fx "docker.io/library/${image}" >/dev/null 2>&1
+  run_k3s ctr images ls -q | grep -Fx "${image}" >/dev/null 2>&1 \
+    || run_k3s ctr images ls -q | grep -Fx "docker.io/library/${image}" >/dev/null 2>&1
 }
 
 docker_image_id() {
   local image="$1"
   docker image inspect "${image}" --format '{{.Id}}' 2>/dev/null || true
+}
+
+run_k3s() {
+  local stderr_file status
+  stderr_file="$(mktemp)"
+
+  if k3s "$@" 2>"${stderr_file}"; then
+    rm -f "${stderr_file}"
+    return 0
+  fi
+  status=$?
+
+  if grep -qi "permission denied" "${stderr_file}" && sudo -n true >/dev/null 2>&1; then
+    rm -f "${stderr_file}"
+    sudo -n k3s "$@"
+    return $?
+  fi
+
+  cat "${stderr_file}" >&2 || true
+  rm -f "${stderr_file}"
+  return "${status}"
 }
 
 ENVIRONMENT="prod"
@@ -305,8 +326,8 @@ fi
 
 if [[ "${SKIP_IMPORT}" == "false" ]]; then
   echo "[3/5] Importing images into k3s containerd"
-  docker save "${API_RELEASE_TAG}" | k3s ctr images import -
-  docker save "${UI_RELEASE_TAG}" | k3s ctr images import -
+  docker save "${API_RELEASE_TAG}" | run_k3s ctr images import -
+  docker save "${UI_RELEASE_TAG}" | run_k3s ctr images import -
 else
   if ! k3s_image_present "${API_RELEASE_TAG}"; then
     echo "k3s image not found for ${API_RELEASE_TAG}; import it or use a known-good --tag-suffix before updating rollout defaults" >&2

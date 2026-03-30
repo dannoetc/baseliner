@@ -8,8 +8,6 @@ ROLE_CONFIG_FILE="${BASELINER_HOST_ROLE_FILE:-/etc/default/baseliner-host-role}"
 ROLE_GUARD_BYPASS="${BASELINER_BYPASS_ROLE_GUARD:-false}"
 
 mkdir -p "${DOCKER_CONFIG}"
-IMAGE_TAG="${IMAGE_TAG:-main}"
-MODE="${DEPLOY_MODE:-}"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
   echo "[ERROR] Missing required env file at ${ENV_FILE}." >&2
@@ -63,6 +61,47 @@ is_true() {
   esac
 }
 
+env_file_keys() {
+  awk -F= '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*$/ { next }
+    {
+      key = $1
+      sub(/^[[:space:]]*export[[:space:]]+/, "", key)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+      if (key != "") print key
+    }
+  ' "${ENV_FILE}"
+}
+
+load_env_defaults() {
+  local keys=()
+  local entry key value
+
+  mapfile -t keys < <(env_file_keys)
+  if [[ "${#keys[@]}" -eq 0 ]]; then
+    return 0
+  fi
+
+  while IFS= read -r -d '' entry; do
+    key="${entry%%=*}"
+    value="${entry#*=}"
+    if [[ -z "${!key+x}" ]]; then
+      export "${key}=${value}"
+    fi
+  done < <(
+    ENV_FILE="${ENV_FILE}" bash -lc '
+      set -a
+      # shellcheck disable=SC1090
+      source "${ENV_FILE}"
+      set +a
+      for key in "$@"; do
+        printf "%s=%s\0" "${key}" "${!key-}"
+      done
+    ' bash "${keys[@]}"
+  )
+}
+
 read_host_role() {
   local role="${BASELINER_HOST_ROLE:-}"
   if [[ -z "${role}" && -f "${ROLE_CONFIG_FILE}" ]]; then
@@ -74,6 +113,11 @@ read_host_role() {
   fi
   printf '%s\n' "${role}"
 }
+
+load_env_defaults
+
+IMAGE_TAG="${IMAGE_TAG:-main}"
+MODE="${MODE:-${DEPLOY_MODE:-}}"
 
 HOST_ROLE="$(read_host_role)"
 if [[ -z "${MODE}" ]]; then
@@ -148,8 +192,17 @@ else
   )
 fi
 
+compose_profile_args() {
+  local enabled="${CONTROL_OIDC_ENABLED:-$(read_env_file_var CONTROL_OIDC_ENABLED)}"
+  if [[ "${MODE}" == "control-plane" ]] && is_true "${enabled}"; then
+    printf '%s\n' --profile oidc
+  fi
+}
+
 compose() {
-  DOCKER_CONFIG="${DOCKER_CONFIG}" docker compose --env-file "${ENV_FILE}" "${COMPOSE_FILES[@]}" "$@"
+  local profile_args=()
+  mapfile -t profile_args < <(compose_profile_args)
+  DOCKER_CONFIG="${DOCKER_CONFIG}" docker compose --env-file "${ENV_FILE}" "${COMPOSE_FILES[@]}" "${profile_args[@]}" "$@"
 }
 
 read_env_file_var() {
@@ -171,7 +224,7 @@ read_env_file_var() {
 
 read_secret_token() {
   local name="$1"
-  local raw file_var file_path
+  local raw file_var file_path contents
   raw="${!name-}"
   file_var="${name}_FILE"
   file_path="${!file_var-}"
@@ -184,11 +237,21 @@ read_secret_token() {
     return
   fi
   if [[ -n "${file_path}" ]]; then
-    if [[ ! -f "${file_path}" ]]; then
+    if [[ -r "${file_path}" ]]; then
+      contents="$(cat "${file_path}")"
+    elif sudo -n test -f "${file_path}" >/dev/null 2>&1; then
+      if ! contents="$(sudo -n cat "${file_path}" 2>/dev/null)"; then
+        echo "[ERROR] ${name}_FILE path exists but is not readable via current user or sudo: ${file_path}" >&2
+        exit 1
+      fi
+    elif [[ ! -f "${file_path}" ]]; then
       echo "[ERROR] Missing ${name}_FILE path: ${file_path}" >&2
       exit 1
+    else
+      echo "[ERROR] ${name}_FILE path exists but is not readable by $(id -un): ${file_path}" >&2
+      exit 1
     fi
-    tr -d '\r' <"${file_path}" | sed -e '1s/^[[:space:]]*//' -e '${s/[[:space:]]*$//}'
+    printf '%s' "${contents}" | tr -d '\r' | sed -e '1s/^[[:space:]]*//' -e '${s/[[:space:]]*$//}'
     return
   fi
   printf ''
@@ -298,6 +361,19 @@ default_log_service() {
   fi
 }
 
+mode_services() {
+  if [[ "${MODE}" == "control-plane" ]]; then
+    local services=(db control-plane control-ui control-node-agent nginx certbot)
+    local enabled="${CONTROL_OIDC_ENABLED:-$(read_env_file_var CONTROL_OIDC_ENABLED)}"
+    if is_true "${enabled}"; then
+      services+=(keycloak)
+    fi
+    printf '%s\n' "${services[@]}"
+  else
+    printf '%s\n' api ui db nginx certbot
+  fi
+}
+
 if [[ "${STATUS_ONLY}" -eq 1 ]]; then
   compose ps
   exit 0
@@ -346,13 +422,13 @@ if [[ "${REBUILD}" -eq 1 ]]; then
   rebuild_images
 fi
 
+resolve_bitwarden_env
+
 pull_images_for_mode() {
   echo "[INFO] Pulling images for mode=${MODE} (IMAGE_TAG=${IMAGE_TAG})."
-  if [[ "${MODE}" == "control-plane" ]]; then
-    compose pull --ignore-pull-failures db control-plane control-ui certbot nginx
-  else
-    compose pull --ignore-pull-failures api ui keycloak certbot db nginx
-  fi
+  local services=()
+  mapfile -t services < <(mode_services)
+  compose pull --ignore-pull-failures "${services[@]}"
 }
 
 build_images_for_mode() {
@@ -442,10 +518,9 @@ else
   echo "[STEP] Using images built by --rebuild."
 fi
 
-resolve_bitwarden_env
-
 echo "[STEP] Starting services."
-compose up -d --remove-orphans
+mapfile -t RUN_SERVICES < <(mode_services)
+compose up -d --remove-orphans "${RUN_SERVICES[@]}"
 
 run_migrations
 wait_for_readiness

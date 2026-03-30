@@ -62,7 +62,12 @@ OIDC compose note:
 - When `CONTROL_OIDC_ENABLED=true` in the repo docker-compose stack, Keycloak must be running under the `oidc` profile.
 - Bring it up with:
   - `docker compose --profile oidc up -d keycloak`
+- `./deploy_baseliner.sh --mode control-plane` now includes the `oidc` profile automatically when `CONTROL_OIDC_ENABLED=true`.
 - If Keycloak is down, control-plane login will fail with `oidc discovery failed`.
+
+Deploy env note:
+
+- `deploy_baseliner.sh` resolves `.env` into the shell before compose actions so derived values such as `https://${BASELINER_DOMAIN}/...` are available during pull/build/up.
 
 Feed mount note:
 
