@@ -224,7 +224,7 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Refined with dynamic line weights for 7d view.
+ * Vector Trace Analyzer: Unifies density across 7d and 24h via downsampling.
  */
 function TelemetryTrace({ 
   points, 
@@ -248,27 +248,39 @@ function TelemetryTrace({
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
+  /**
+   * Density-Balanced Normalization: 
+   * - 24h: 24 points (1 per hour)
+   * - 7d: 42 points (1 per 4 hours) to match visual weight.
+   */
   const buckets = useMemo(() => {
-    const hoursCount = windowMode === '7d' ? 168 : 24
+    const is7d = windowMode === '7d'
+    const totalPoints = is7d ? 42 : 24
+    const intervalHours = is7d ? 4 : 1
     const result = []
     const now = new Date()
     now.setMinutes(0, 0, 0)
 
-    for (let i = hoursCount - 1; i >= 0; i--) {
-      const targetTime = new Date(now.getTime() - i * 60 * 60 * 1000)
-      const targetIso = targetTime.toISOString().split(':')[0]
-      const match = points.find(p => p.bucket.startsWith(targetIso))
+    for (let i = totalPoints - 1; i >= 0; i--) {
+      const startTime = new Date(now.getTime() - (i * intervalHours) * 60 * 60 * 1000)
+      const endTime = new Date(startTime.getTime() + (intervalHours * 60 * 60 * 1000))
       
-      const label = windowMode === '7d' 
-        ? `${targetTime.getMonth() + 1}/${targetTime.getDate()}` 
-        : targetTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-
-      result.push({
-        total: match ? match.runs_total : 0,
-        failed: match ? match.runs_failed : 0,
-        time: label,
-        rawTime: targetIso
+      // Sum points within this larger interval
+      let total = 0
+      let failed = 0
+      points.forEach(p => {
+        const pTime = new Date(p.bucket).getTime()
+        if (pTime >= startTime.getTime() && pTime < endTime.getTime()) {
+          total += p.runs_total
+          failed += p.runs_failed
+        }
       })
+      
+      const label = is7d 
+        ? `${startTime.getMonth() + 1}/${startTime.getDate()} ${startTime.getHours()}:00`
+        : startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+
+      result.push({ total, failed, time: label })
     }
     return result
   }, [points, windowMode])
@@ -284,8 +296,7 @@ function TelemetryTrace({
         data: buckets.map(b => normalize(b.total - b.failed)),
         borderColor: olive6,
         backgroundColor: 'rgba(108, 139, 61, 0.05)',
-        // BUMP Weight for 7d to prevent skinniness
-        borderWidth: windowMode === '7d' ? 2.5 : 2.0,
+        borderWidth: 2.5, // Unified thickness
         stepped: true as const,
         pointRadius: 0,
         fill: true,
@@ -297,8 +308,7 @@ function TelemetryTrace({
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        // BUMP Thickness for 7d spikes
-        barThickness: windowMode === '7d' ? 4 : 8,
+        barThickness: 8, // Unified thickness
       }
     ],
   }
@@ -332,7 +342,7 @@ function TelemetryTrace({
 
     scanBarRef.current.style.left = `${x}px`
     scanBarRef.current.style.opacity = '1'
-    hudRef.current.style.left = `${Math.min(x + 15, width - 140)}px`
+    hudRef.current.style.left = `${Math.min(x + 15, width - 160)}px`
     hudRef.current.style.opacity = '1'
     
     if (hudTimeRef.current) hudTimeRef.current.innerText = `TIME // ${data.time}`
