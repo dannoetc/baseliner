@@ -319,6 +319,29 @@ def _resource_healthy_in_run(
     return not any(_is_failed_item(item) for item in items)
 
 
+def _latest_completed_retry_evidence_run(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID,
+    started_after: datetime,
+) -> Run | None:
+    return db.scalar(
+        select(Run)
+        .where(
+            Run.tenant_id == tenant_id,
+            Run.device_id == device_id,
+            Run.kind == "apply",
+            Run.ended_at.is_not(None),
+            or_(
+                Run.started_at >= started_after,
+                Run.ended_at >= started_after,
+            ),
+        )
+        .order_by(desc(Run.ended_at), desc(Run.started_at))
+    )
+
+
 def _ensure_playbook_steps(db: Session, *, playbook_run: RemediationPlaybookRun) -> None:
     count = int(
         db.scalar(
@@ -992,15 +1015,11 @@ def _process_step(
                 )
             db.add(step)
             return
-        latest_run = db.scalar(
-            select(Run)
-            .where(
-                Run.tenant_id == playbook_run.tenant_id,
-                Run.device_id == playbook_run.device_id,
-                Run.started_at >= started,
-                Run.kind == "apply",
-            )
-            .order_by(desc(Run.started_at))
+        latest_run = _latest_completed_retry_evidence_run(
+            db,
+            tenant_id=playbook_run.tenant_id,
+            device_id=playbook_run.device_id,
+            started_after=started,
         )
         if latest_run is None and not timed_out:
             return

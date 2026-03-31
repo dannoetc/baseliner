@@ -10,6 +10,7 @@ from baseliner_server.db.models import (
     IncidentRecord,
     MembershipRole,
     RemediationPlaybook,
+    RemediationPlaybookRun,
     Run,
     RunItem,
     RunStatus,
@@ -17,6 +18,7 @@ from baseliner_server.db.models import (
     TenantMembership,
     User,
 )
+from baseliner_server.services.incident_center import sync_queue_item_for_playbook_run
 from sqlalchemy import func, select
 
 
@@ -263,6 +265,77 @@ def test_incident_center_does_not_recommend_unrelated_recent_playbooks(client, d
     )
     assert detail.status_code == 200, detail.text
     assert detail.json()["recommendations"] == []
+
+
+def test_approved_queue_item_completes_after_playbook_success(client, db, admin_headers):
+    device = _mk_device(db, "COMPLETE-1", seen_minutes_ago=30)
+    _mk_failed_run(
+        db,
+        device_id=device.id,
+        minutes_ago=10,
+        resource_type="winget.package",
+        resource_id="Vendor.App",
+    )
+    playbook = RemediationPlaybook(
+        tenant_id=DEFAULT_TENANT_ID,
+        resource_type="winget.package",
+        resource_id="Vendor.App",
+        enabled=True,
+        created_by="test",
+    )
+    db.add(playbook)
+    db.commit()
+
+    listed = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&limit=50", headers=admin_headers
+    )
+    assert listed.status_code == 200, listed.text
+    incident_id = listed.json()["items"][0]["incident_id"]
+
+    queued = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={
+            "action_type": "execute_remediation",
+            "remediation_id": str(playbook.id),
+            "note": "Manual incident response",
+        },
+    )
+    assert queued.status_code == 200, queued.text
+    playbook_run_id = queued.json()["queued_playbook_run_id"]
+
+    queue = client.get("/api/v1/admin/incident-center/action-queue?limit=50", headers=admin_headers)
+    assert queue.status_code == 200, queue.text
+    queue_item = next(
+        item for item in queue.json()["items"] if item.get("playbook_run_id") == playbook_run_id
+    )
+
+    approved = client.post(
+        f"/api/v1/admin/incident-center/action-queue/{queue_item['item_id']}/approve",
+        headers=admin_headers,
+        json={"note": "Operator approved"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["item"]["status"] == "approved"
+
+    playbook_run = db.get(RemediationPlaybookRun, playbook_run_id)
+    assert playbook_run is not None
+    playbook_run.status = "succeeded"
+    playbook_run.human_action_required = False
+    db.add(playbook_run)
+    db.commit()
+
+    sync_queue_item_for_playbook_run(db, playbook_run=playbook_run)
+    db.commit()
+
+    queue_after = client.get(
+        "/api/v1/admin/incident-center/action-queue?limit=50", headers=admin_headers
+    )
+    assert queue_after.status_code == 200, queue_after.text
+    queue_item_after = next(
+        item for item in queue_after.json()["items"] if item.get("playbook_run_id") == playbook_run_id
+    )
+    assert queue_item_after["status"] == "completed"
 
 
 def test_incident_center_assignment_requires_tenant_member(client, db, admin_headers):

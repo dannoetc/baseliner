@@ -3,6 +3,7 @@ import {
   AGENT_UPGRADE_TABS,
   buildDevicesQueryStateParams,
   parseDevicesQueryState,
+  preferredAgentReleaseId,
 } from './DevicesPage'
 
 describe('DevicesPage URL state', () => {
@@ -67,5 +68,29 @@ describe('agent upgrade modal structure', () => {
       { value: 'existing', label: 'Use existing release' },
       { value: 'quick-release', label: 'Quick add release' },
     ])
+  })
+
+  test('prefers the active release when opening the upgrade modal', () => {
+    expect(
+      preferredAgentReleaseId(
+        [
+          { id: 'release-183', active: false },
+          { id: 'release-191', active: true },
+        ],
+        null,
+      ),
+    ).toBe('release-191')
+  })
+
+  test('switches from an inactive selection to the active release', () => {
+    expect(
+      preferredAgentReleaseId(
+        [
+          { id: 'release-183', active: false },
+          { id: 'release-191', active: true },
+        ],
+        'release-183',
+      ),
+    ).toBe('release-191')
   })
 })

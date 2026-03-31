@@ -79,10 +79,11 @@ const resolveCssColor = (name: string, fallback: string) => {
 }
 
 /**
- * Custom Chart.js plugin to draw a sleek laser line (needle) across the arc.
+ * Unified Gauge Instruments Plugin: Draws tapered ticks and a tapered needle.
+ * Point of taper faces the arc ('the gauges').
  */
-const laserNeedlePlugin = {
-  id: 'laserNeedle',
+const gaugeInstrumentsPlugin = {
+  id: 'gaugeInstruments',
   afterDatasetDraw(chart: any) {
     const { ctx, data, chartArea: { width, height } } = chart;
     if (!data.datasets || !data.datasets[0]) return;
@@ -90,32 +91,64 @@ const laserNeedlePlugin = {
     const dataset = data.datasets[0];
     const value = dataset.data[0];
     const total = dataset.data[0] + dataset.data[1];
-    const angle = (value / total) * 240 + 150; 
-    
     const centerX = width / 2;
     const centerY = height / 2;
+    
     const meta = chart.getDatasetMeta(0);
     if (!meta || !meta.data || !meta.data[0]) return;
     
     const outerRadius = meta.data[0].outerRadius;
     const innerRadius = meta.data[0].innerRadius;
-    
-    const rad = (angle * Math.PI) / 180;
-    const x1 = centerX + Math.cos(rad) * innerRadius;
-    const y1 = centerY + Math.sin(rad) * innerRadius;
-    const x2 = centerX + Math.cos(rad) * (outerRadius + 10);
-    const y2 = centerY + Math.sin(rad) * (outerRadius + 10);
+    const tickColor = 'rgba(0, 0, 0, 0.15)';
+    const needleColor = dataset.backgroundColor[0];
 
     ctx.save();
+
+    // 1. Draw Tapered Scale Ticks (every 20%)
+    for (let i = 0; i <= 100; i += 20) {
+      const angle = (i / 100) * 240 + 150;
+      const rad = (angle * Math.PI) / 180;
+      
+      // Points for a tapered tick pointing OUT towards the arc
+      const xBase1 = centerX + Math.cos(rad - 0.02) * (innerRadius - 12);
+      const yBase1 = centerY + Math.sin(rad - 0.02) * (innerRadius - 12);
+      const xBase2 = centerX + Math.cos(rad + 0.02) * (innerRadius - 12);
+      const yBase2 = centerY + Math.sin(rad + 0.02) * (innerRadius - 12);
+      const xTip = centerX + Math.cos(rad) * (innerRadius - 2);
+      const yTip = centerY + Math.sin(rad) * (innerRadius - 2);
+
+      ctx.beginPath();
+      ctx.moveTo(xBase1, yBase1);
+      ctx.lineTo(xBase2, yBase2);
+      ctx.lineTo(xTip, yTip);
+      ctx.closePath();
+      ctx.fillStyle = tickColor;
+      ctx.fill();
+    }
+
+    // 2. Draw Tapered Laser Needle
+    const needleAngle = (value / total) * 240 + 150;
+    const needleRad = (needleAngle * Math.PI) / 180;
+    
+    // Needle base is wider at the inner part, tapers to a sharp point at the arc
+    const xNBase1 = centerX + Math.cos(needleRad - 0.04) * (innerRadius - 15);
+    const yNBase1 = centerY + Math.sin(needleRad - 0.04) * (innerRadius - 15);
+    const xNBase2 = centerX + Math.cos(needleRad + 0.04) * (innerRadius - 15);
+    const yNBase2 = centerY + Math.sin(needleRad + 0.04) * (innerRadius - 15);
+    const xNTip = centerX + Math.cos(needleRad) * (outerRadius + 8);
+    const yNTip = centerY + Math.sin(needleRad) * (outerRadius + 8);
+
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = dataset.backgroundColor[0];
+    ctx.moveTo(xNBase1, yNBase1);
+    ctx.lineTo(xNBase2, yNBase2);
+    ctx.lineTo(xNTip, yNTip);
+    ctx.closePath();
+    
     ctx.shadowBlur = 10;
-    ctx.shadowColor = dataset.backgroundColor[0];
-    ctx.lineCap = 'butt';
-    ctx.stroke();
+    ctx.shadowColor = needleColor;
+    ctx.fillStyle = needleColor;
+    ctx.fill();
+
     ctx.restore();
   }
 };
@@ -158,7 +191,7 @@ const phosphorGlowPlugin = {
 };
 
 /**
- * Arc Meter with 'War-Room' Red and laser line.
+ * Arc Meter with Tapered Instruments and 'War-Room' Red.
  */
 function ArcMeter({
   value,
@@ -202,7 +235,7 @@ function ArcMeter({
 
   return (
     <Box style={{ width: 140, height: 140, position: 'relative' }}>
-      <Doughnut data={data} options={options} plugins={[laserNeedlePlugin]} />
+      <Doughnut data={data} options={options} plugins={[gaugeInstrumentsPlugin]} />
       <Stack
         gap={0}
         align="center"
@@ -224,7 +257,7 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Unifies density across 7d and 24h via downsampling.
+ * Vector Trace Analyzer: Density-Balanced and Normalized.
  */
 function TelemetryTrace({ 
   points, 
@@ -248,11 +281,6 @@ function TelemetryTrace({
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
-  /**
-   * Density-Balanced Normalization: 
-   * - 24h: 24 points (1 per hour)
-   * - 7d: 42 points (1 per 4 hours) to match visual weight.
-   */
   const buckets = useMemo(() => {
     const is7d = windowMode === '7d'
     const totalPoints = is7d ? 42 : 24
@@ -265,7 +293,6 @@ function TelemetryTrace({
       const startTime = new Date(now.getTime() - (i * intervalHours) * 60 * 60 * 1000)
       const endTime = new Date(startTime.getTime() + (intervalHours * 60 * 60 * 1000))
       
-      // Sum points within this larger interval
       let total = 0
       let failed = 0
       points.forEach(p => {
@@ -296,7 +323,7 @@ function TelemetryTrace({
         data: buckets.map(b => normalize(b.total - b.failed)),
         borderColor: olive6,
         backgroundColor: 'rgba(108, 139, 61, 0.05)',
-        borderWidth: 2.5, // Unified thickness
+        borderWidth: 2.5,
         stepped: true as const,
         pointRadius: 0,
         fill: true,
@@ -308,7 +335,7 @@ function TelemetryTrace({
         borderColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: 8, // Unified thickness
+        barThickness: 8,
       }
     ],
   }
@@ -751,9 +778,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.total}{' '}
+                {deviceHealthSummary.healthy}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
-                Endpoint{deviceHealthSummary.total === 1 ? '' : 's'}
+                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
@@ -843,7 +870,7 @@ export default function DashboardPage() {
                 onSliceClick={(idx) => setPulseModalOpened(true)}
                 status={fleetStatus}
                 windowMode={pulseWindow}
-                fleetCount={deviceHealthSummary.total}
+                fleetCount={deviceHealthSummary.healthy}
               />
             ) : (
               <Group justify="center" h={200}><Loader size="sm" color="olive" /></Group>

@@ -107,6 +107,28 @@ export const AGENT_UPGRADE_TABS = [
   { value: "quick-release", label: "Quick add release" },
 ] as const;
 
+export type AgentReleasePickerItem = {
+  id: string;
+  active: boolean;
+};
+
+export function preferredAgentReleaseId(
+  releases: AgentReleasePickerItem[],
+  selectedReleaseId: string | null
+): string | null {
+  if (!releases.length) return null;
+  const activeRelease = releases.find((release) => release.active) ?? null;
+  if (!selectedReleaseId) {
+    return activeRelease?.id ?? releases[0]?.id ?? null;
+  }
+  const selected = releases.find((release) => release.id === selectedReleaseId) ?? null;
+  if (selected?.active) return selected.id;
+  if (activeRelease && activeRelease.id !== selectedReleaseId) {
+    return activeRelease.id;
+  }
+  return selected?.id ?? activeRelease?.id ?? releases[0]?.id ?? null;
+}
+
 const VALID_SORT_KEYS = new Set([
   "last_seen_desc",
   "last_seen_asc",
@@ -472,9 +494,16 @@ export default function DevicesPage() {
 
   useEffect(() => {
     if (!agentUpgradeOpen) return;
-    if (selectedReleaseId) return;
-    const first = agentReleaseItems[0]?.id;
-    if (first) setSelectedReleaseId(first);
+    const preferred = preferredAgentReleaseId(
+      agentReleaseItems.map((release) => ({
+        id: release.id,
+        active: release.active,
+      })),
+      selectedReleaseId
+    );
+    if (preferred && preferred !== selectedReleaseId) {
+      setSelectedReleaseId(preferred);
+    }
   }, [agentUpgradeOpen, selectedReleaseId, agentReleaseItems]);
 
   useEffect(() => {

@@ -24,6 +24,13 @@ if [[ ! -f "${repair_path}" ]]; then
   exit 1
 fi
 
+normalize_published_tree() {
+  local target_dir="$1"
+  chmod 755 "${target_dir}"
+  find "${target_dir}" -type d -exec chmod 755 {} +
+  find "${target_dir}" -type f -exec chmod 644 {} +
+}
+
 (
   cd "${payload_dir}"
   find . -type f ! -name "manifest.txt" -printf "%P\n" | LC_ALL=C sort > "${manifest_path}"
@@ -51,12 +58,14 @@ mkdir -p "${versioned_dir}"
 cp -a "${payload_dir}/." "${versioned_dir}/"
 cp -f "${updater_path}" "${versioned_dir}/Update-BaselinerAgent.ps1"
 cp -f "${repair_path}" "${versioned_dir}/Repair-BaselinerAgent.ps1"
+normalize_published_tree "${versioned_dir}"
 
 rm -rf "${latest_stage_dir}" "${latest_backup_dir}"
 mkdir -p "${latest_stage_dir}"
 cp -a "${payload_dir}/." "${latest_stage_dir}/"
 cp -f "${updater_path}" "${latest_stage_dir}/Update-BaselinerAgent.ps1"
 cp -f "${repair_path}" "${latest_stage_dir}/Repair-BaselinerAgent.ps1"
+normalize_published_tree "${latest_stage_dir}"
 mkdir -p "$(dirname "${latest_dir}")"
 if [[ -d "${latest_dir}" ]]; then
   mv "${latest_dir}" "${latest_backup_dir}"

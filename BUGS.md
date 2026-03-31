@@ -4027,6 +4027,299 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260331-005
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-31 23:20 UTC`
+- Last updated: `2026-03-31 23:40 UTC`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `agent releases / tenant-scoped catalog registration`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- The `Upgrade Baseliner Agent` modal on DB Check only showed `0.18.3` in the release catalog.
+- The rollout picker selected `0.18.3` as the only active stable release for the tenant.
+
+#### Reproduction
+1. Open the DB Check Devices page with tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`.
+2. Open the `Upgrade Baseliner Agent` modal.
+3. Observe the release catalog only lists `0.18.3`.
+4. Compare that with a non-tenant-scoped read of `/api/v1/admin/agent-releases`, which can misleadingly show `0.19.1` active.
+
+#### Evidence
+- The user-provided screenshot showed the modal release catalog and selected release both pinned to `0.18.3`.
+- Live browser network capture from the Devices page returned:
+  - `GET /api/v1/admin/agent-releases?limit=200&offset=0`
+  - tenant-scoped response with:
+    - `0.18.3 active=true`
+    - `0.14.0 active=false`
+    - no `0.19.1`
+- After tenant-scoped registration:
+  - tenant-scoped response now returns:
+    - `0.19.1 active=true`
+    - `0.18.3 active=false`
+    - `0.14.0 active=false`
+
+#### Impact
+- Operators were offered the wrong rollout target in the agent-upgrade modal.
+- A rollout launched from that modal would have targeted the older tenant catalog release instead of `0.19.1`.
+
+#### Root Cause
+- The earlier `0.19.1` registration was performed without the tenant header, so it updated a different admin context rather than the actual DB Check tenant release catalog.
+- The Devices page correctly queried the tenant-scoped catalog and therefore continued to show `0.18.3`.
+
+#### Resolution
+- Registered `0.19.1` directly against tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` using `X-Tenant-ID`.
+- That tenant-scoped create automatically deactivated `0.18.3`.
+
+#### Verification
+- API:
+  - `POST /api/v1/admin/agent-releases` with `X-Tenant-ID: b1002faf-9dae-4f94-a233-e9d51224d0aa`
+  - `GET /api/v1/admin/agent-releases?limit=10&offset=0` with tenant header now shows `0.19.1 active=true`
+- Browser:
+  - live page network capture from `/devices` now shows tenant-scoped `/agent-releases` returning `0.19.1 active=true`
+- Result: `pass`
+
+### BUG-20260331-004
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-31 22:20 UTC`
+- Last updated: `2026-03-31 22:31 UTC`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `devices UI / agent upgrade release picker`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- The `Upgrade agent` flow can still show `0.18.3` even after `0.19.1` is registered as the active stable release.
+- Operators can open the upgrade modal and see an older inactive release preselected.
+
+#### Reproduction
+1. Open the device inventory page and use the `Upgrade agent` action.
+2. Select or previously leave the modal on an older release such as `0.18.3`.
+3. Register a newer active stable release such as `0.19.1`.
+4. Reopen the modal in the same UI session.
+5. Observe the picker can stay pinned to the old inactive selection instead of the active release.
+
+#### Evidence
+- Live DB Check agent release API now returns:
+  - `0.19.1` with `active = true`
+  - `0.18.3` with `active = false`
+- The Devices page kept `selectedReleaseId` in component state and only defaulted when no release was selected.
+- That meant an older prior selection could persist across modal opens even after the active release changed.
+
+#### Impact
+- Operators can unintentionally target an outdated agent release.
+- The UI does not reflect the current release source of truth without manual picker correction.
+
+#### Root Cause
+- `ui/src/pages/DevicesPage.tsx` only initialized the release picker when `selectedReleaseId` was null.
+- It did not prefer the current active release when the existing selection had become inactive.
+
+#### Resolution
+- Added `preferredAgentReleaseId(...)` in `ui/src/pages/DevicesPage.tsx`.
+- The upgrade modal now prefers the active release when opened and automatically switches off an inactive stale selection.
+- Added coverage in `ui/src/pages/DevicesPage.test.ts`.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npx vitest run src/pages/DevicesPage.test.ts --reporter=basic`
+  - `npm --prefix /opt/baseliner/ui run build`
+- Manual:
+  - confirmed the DB Check agent release API marks `0.19.1` active and `0.18.3` inactive
+- Result: `pass` locally, rollout pending
+
+### BUG-20260331-003
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-31 21:16 UTC`
+- Last updated: `2026-03-31 21:25 UTC`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `incident center / remediation queue sync`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- A remediation action queued and approved today continues to sit in Queue Console after the underlying command and playbook run have already completed.
+- Queue rows remain in `approved` instead of moving to a closed/completed state.
+- Operators see work that already ran presented as if it is still in the active queue.
+
+#### Reproduction
+1. Queue an Incident Center remediation action for an incident.
+2. Approve the queue item so its queue status becomes `approved`.
+3. Let the remediation playbook run complete successfully.
+4. Call `GET /api/v1/admin/incident-center/action-queue?limit=...` or inspect Queue Console.
+5. Observe the queue item still shows `status = "approved"` instead of closing out.
+
+#### Evidence
+- Live DB Check queue read on `2026-03-31 21:16 UTC` showed:
+  - queue item title `Remediation queued: script.powershell:catalog-remediation-marker`
+  - `status = "approved"`
+  - `playbook_run_id = "73b7849f-06a2-49b7-b816-8721609dbb0a"`
+- The linked playbook run at the same time showed:
+  - `status = "succeeded"`
+  - `terminal_reason = "resource_recovered_after_retry"`
+  - step 1 `retry_run = "succeeded"`
+- The linked device command also showed success:
+  - command `0c4f1223-3701-4ecc-9572-66c3e4291687`
+  - `status = "succeeded"`
+  - `output = {"message": "trigger_run queued"}`
+
+#### Impact
+- Queue Console overstates active remediation work.
+- Operators cannot tell whether an approved remediation is actually still waiting or has already finished.
+- The queue slowly accumulates misleading approved items, which weakens trust in the action-state surface.
+
+#### Root Cause
+- `sync_queue_item_for_playbook_run(...)` only completed queue rows whose current status was `pending`.
+- Once an operator approved the row, the status became `approved`, so the successful playbook reconciliation path stopped matching it and never transitioned it to `completed`.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/incident_center.py` so successful playbook reconciliation now closes queue rows in either `pending` or `approved` state.
+- Added regression coverage in `server/tests/test_incident_center_api.py` to prove an approved remediation queue item transitions to `completed` after the playbook succeeds.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_incident_center_api.py -k approved_queue_item_completes_after_playbook_success`
+- Manual:
+  - reproduced the bug live on DB Check via the queue API and the linked remediation/device-command records
+- Result: `pass` locally, live reproduction confirmed prior to fix; rollout still pending
+
+### BUG-20260331-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-31 17:53 UTC`
+- Last updated: `2026-03-31 18:05 UTC`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `server remediation automation / playbook retry evidence selection`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Automatic remediation playbook runs stop at step 1 and do not advance to subsequent steps.
+- Live runs show `retry_run` step `status = "running"` long after the underlying device command has succeeded.
+- The remediation worker keeps processing the same playbook runs repeatedly without transitioning them.
+
+#### Reproduction
+1. Trigger an automatic remediation playbook run on a device that is already in the middle of an `apply`.
+2. Let the remediation worker enqueue the step-1 `trigger_run` command.
+3. Let the in-flight `apply` complete after the remediation step starts.
+4. Inspect `GET /api/v1/admin/remediation/playbooks/runs` for the tenant.
+5. Observe the step remains `running` even though the device command succeeded and the follow-up `apply` completed.
+
+#### Evidence
+- Live DB Check playbook run `73b7849f-06a2-49b7-b816-8721609dbb0a`:
+  - `status = "running"`
+  - step 1 `retry_run`:
+    - `status = "running"`
+    - `command_id = 0c4f1223-3701-4ecc-9572-66c3e4291687`
+    - `started_at = 2026-03-31T17:46:41.776132Z`
+- Corresponding device command:
+  - `status = "succeeded"`
+  - `completed_at = 2026-03-31T17:46:44.833545Z`
+  - `output = {"message": "trigger_run queued"}`
+- Relevant device apply run:
+  - run `341ea684-0c1b-4f76-beb0-967aa8efeee1`
+  - `kind = "apply"`
+  - `started_at = 2026-03-31T17:45:25.919283Z`
+  - `ended_at = 2026-03-31T17:47:47.640688Z`
+  - `status = "succeeded"`
+- Live remediation-worker logs showed repeated batch processing without advancement:
+  - `Remediation automation processed schedules=0 playbook_runs=8`
+
+#### Impact
+- Automatic remediation can stall indefinitely at step 1 even when the device has already completed the retry apply.
+- Operators lose the intended progression from retry to action/fix steps.
+- Subsequent remediation logic is blocked behind a stale `running` step state.
+
+#### Root Cause
+- The retry-step reconciliation logic only searched for `apply` runs with `Run.started_at >= step.started_at`.
+- On DB Check, the relevant retry evidence was an `apply` that had already started before the remediation step began, but finished afterward.
+- Because that completed run was excluded, the worker never attached evidence to the step and left it `running` until timeout.
+- The same logic also risked incorrectly treating an in-flight `apply` as success if it matched by start time before completion data existed.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/remediation_automation.py` so retry evidence selection only considers completed `apply` runs whose lifecycle overlaps the remediation step window:
+  - `Run.ended_at IS NOT NULL`
+  - and either `Run.started_at >= step.started_at` or `Run.ended_at >= step.started_at`
+- Added regression coverage in `server/tests/test_remediation_automation.py` for the live DB Check timing pattern where the `apply` starts before the remediation step but completes after it starts.
+
+#### Verification
+- Local regression:
+  - `ENV=test PYTHONPATH=/tmp/baseliner-playbook-fix/server/src /opt/baseliner/.venv/bin/pytest -q /tmp/baseliner-playbook-fix/server/tests/test_remediation_automation.py -k "retry_run_uses_apply_only_evidence or test_retry_run_accepts_apply_that_started_before_step_but_finished_after"` -> `2 passed`
+- Live verification:
+  - Rolled DB Check from clean commit `43b9afc0`:
+    - `baseliner-api:release-43b9afc0-20260331175756`
+    - `baseliner-ui:release-43b9afc0-20260331175756`
+  - Control-plane sync completed for `inst-783131dc` at `2026-03-31T18:00:37Z`
+  - `baseliner-dbcheck1771548489-remediation-worker` rollout completed on image `baseliner-api:release-43b9afc0-20260331175756`
+  - Live DB Check recheck:
+    - playbook run `73b7849f-06a2-49b7-b816-8721609dbb0a` -> `status = "succeeded"`
+    - step 1 `retry_run` -> `status = "succeeded"`
+    - step 1 `run_id = 341ea684-0c1b-4f76-beb0-967aa8efeee1`
+    - `terminal_reason = "resource_recovered_after_retry"`
+
+### BUG-20260331-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-31 17:46 UTC`
+- Last updated: `2026-03-31 17:48 UTC`
+- Reported by: `operator during agent feed publish`
+- Owner: `codex`
+- Area: `agent feed / nginx static serving / release publish script`
+- Environment: `control-plane host feed.baseliner.online`, local feed root `/opt/baseliner/feed-data/agent`
+
+#### Symptoms
+- A fresh `0.19.1` payload was published locally into `/opt/baseliner/feed-data/agent/latest` and `/opt/baseliner/feed-data/agent/releases/0.19.1`.
+- Public requests still returned `404` for:
+  - `https://feed.baseliner.online/agent/latest/manifest.txt`
+  - `https://feed.baseliner.online/agent/releases/0.19.1/manifest.txt`
+
+#### Reproduction
+1. Stage a payload in `tmp/intune-src` whose directories are private (`0700`).
+2. Run `scripts/agent/prepare-agent-release.sh` to publish the payload.
+3. Request either public manifest URL from `feed.baseliner.online`.
+4. Observe `404` despite the files existing under `/opt/baseliner/feed-data/agent`.
+
+#### Evidence
+- Live nginx container mount inspection showed:
+  - `baseliner-nginx-1` bind-mounts `/opt/baseliner/feed-data` to `/var/www/feed_data`
+- Host permission check showed:
+  - `/opt/baseliner/feed-data/agent/latest` -> `drwx------`
+  - `/opt/baseliner/feed-data/agent/releases/0.19.1` -> `drwx------`
+- Live probe before fix:
+  - `curl -skI https://feed.baseliner.online/agent/latest/manifest.txt` -> `404`
+- Live probe after fix:
+  - `curl -skI https://feed.baseliner.online/agent/latest/manifest.txt` -> `200`
+  - `curl -skI https://feed.baseliner.online/agent/releases/0.19.1/manifest.txt` -> `200`
+
+#### Impact
+- Fresh agent releases can appear published locally but remain unreachable publicly.
+- Tenant agent update rollout cannot safely target the new release even though the feed tree exists on disk.
+
+#### Root Cause
+- `scripts/agent/prepare-agent-release.sh` used `cp -a`, which preserved private source directory permissions from `tmp/intune-src`.
+- nginx serves the bind-mounted host directory as a non-owner and could not traverse `0700` release directories, so the static file handler returned `404`.
+
+#### Resolution
+- Normalized live directory and file permissions for the already-published `0.19.1` feed tree.
+- Updated `scripts/agent/prepare-agent-release.sh` to normalize published trees after copy:
+  - directories -> `0755`
+  - files -> `0644`
+- Added regression coverage in `server/tests/test_prepare_agent_release_script.py`.
+
+#### Verification
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_prepare_agent_release_script.py`
+- `curl -skI https://feed.baseliner.online/agent/latest/manifest.txt`
+- `curl -skI https://feed.baseliner.online/agent/releases/0.19.1/manifest.txt`
+- Durable status snapshot: `docs/status/agent-feed-0.19.1-publish-2026-03-31.md`
+
 ### BUG-20260327-011
 
 - Status: `resolved`
