@@ -80,42 +80,40 @@ const resolveCssColor = (name: string, fallback: string) => {
 
 /**
  * Unified Gauge Instruments Plugin: Draws tapered ticks and a tapered needle.
- * Point of taper faces the arc ('the gauges').
+ * Uses geometrically derived centering to prevent 'off-center' drift.
  */
 const gaugeInstrumentsPlugin = {
   id: 'gaugeInstruments',
   afterDatasetDraw(chart: any) {
-    const { ctx, data, chartArea: { width, height } } = chart;
+    const { ctx, data } = chart;
     if (!data.datasets || !data.datasets[0]) return;
+    
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data[0]) return;
+
+    // GEOMETRIC PRECISION: Extract center and radius directly from the arc meta
+    const { x: centerX, y: centerY, innerRadius, outerRadius } = meta.data[0];
     
     const dataset = data.datasets[0];
     const value = dataset.data[0];
     const total = dataset.data[0] + dataset.data[1];
-    const centerX = width / 2;
-    const centerY = height / 2;
-    
-    const meta = chart.getDatasetMeta(0);
-    if (!meta || !meta.data || !meta.data[0]) return;
-    
-    const outerRadius = meta.data[0].outerRadius;
-    const innerRadius = meta.data[0].innerRadius;
-    const tickColor = 'rgba(0, 0, 0, 0.15)';
+    const tickColor = 'rgba(0, 0, 0, 0.12)';
     const needleColor = dataset.backgroundColor[0];
 
     ctx.save();
 
-    // 1. Draw Tapered Scale Ticks (every 20%)
+    // 1. Tapered Scale Ticks (pointing IN towards the gauge center)
     for (let i = 0; i <= 100; i += 20) {
       const angle = (i / 100) * 240 + 150;
       const rad = (angle * Math.PI) / 180;
       
-      // Points for a tapered tick pointing OUT towards the arc
+      // Tapered triangle pointing towards the arc
       const xBase1 = centerX + Math.cos(rad - 0.02) * (innerRadius - 12);
       const yBase1 = centerY + Math.sin(rad - 0.02) * (innerRadius - 12);
       const xBase2 = centerX + Math.cos(rad + 0.02) * (innerRadius - 12);
       const yBase2 = centerY + Math.sin(rad + 0.02) * (innerRadius - 12);
-      const xTip = centerX + Math.cos(rad) * (innerRadius - 2);
-      const yTip = centerY + Math.sin(rad) * (innerRadius - 2);
+      const xTip = centerX + Math.cos(rad) * (innerRadius - 3);
+      const yTip = centerY + Math.sin(rad) * (innerRadius - 3);
 
       ctx.beginPath();
       ctx.moveTo(xBase1, yBase1);
@@ -126,11 +124,11 @@ const gaugeInstrumentsPlugin = {
       ctx.fill();
     }
 
-    // 2. Draw Tapered Laser Needle
+    // 2. Tapered Laser Needle
     const needleAngle = (value / total) * 240 + 150;
     const needleRad = (needleAngle * Math.PI) / 180;
     
-    // Needle base is wider at the inner part, tapers to a sharp point at the arc
+    // Needle base is wider at innerRadius, tapers to point past outerRadius
     const xNBase1 = centerX + Math.cos(needleRad - 0.04) * (innerRadius - 15);
     const yNBase1 = centerY + Math.sin(needleRad - 0.04) * (innerRadius - 15);
     const xNBase2 = centerX + Math.cos(needleRad + 0.04) * (innerRadius - 15);
@@ -144,7 +142,7 @@ const gaugeInstrumentsPlugin = {
     ctx.lineTo(xNTip, yNTip);
     ctx.closePath();
     
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 12;
     ctx.shadowColor = needleColor;
     ctx.fillStyle = needleColor;
     ctx.fill();
@@ -172,16 +170,16 @@ const phosphorGlowPlugin = {
     }
 
     const options = datasetMeta.dataset.options;
-    if (!options) {
+    if (!options || !options.borderColor) {
       ctx.restore();
       return;
     }
     
-    if (datasetMeta.type === 'line' && options.borderColor) {
+    if (datasetMeta.type === 'line') {
       ctx.shadowBlur = 12;
       ctx.shadowColor = options.borderColor;
       ctx.stroke(); 
-    } else if (datasetMeta.type === 'bar' && options.borderColor) {
+    } else if (datasetMeta.type === 'bar') {
       ctx.shadowBlur = 18;
       ctx.shadowColor = options.borderColor;
       ctx.stroke();
@@ -282,9 +280,9 @@ function TelemetryTrace({
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
   const buckets = useMemo(() => {
-    const is7d = windowMode === '7d'
-    const totalPoints = is7d ? 42 : 24
-    const intervalHours = is7d ? 4 : 1
+    const hoursCount = windowMode === '7d' ? 168 : 24
+    const intervalHours = windowMode === '7d' ? 4 : 1
+    const totalPoints = windowMode === '7d' ? 42 : 24
     const result = []
     const now = new Date()
     now.setMinutes(0, 0, 0)
@@ -303,7 +301,7 @@ function TelemetryTrace({
         }
       })
       
-      const label = is7d 
+      const label = windowMode === '7d' 
         ? `${startTime.getMonth() + 1}/${startTime.getDate()} ${startTime.getHours()}:00`
         : startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 
