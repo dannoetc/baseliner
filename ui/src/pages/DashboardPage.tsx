@@ -80,7 +80,6 @@ const resolveCssColor = (name: string, fallback: string) => {
 
 /**
  * Unified Gauge Instruments Plugin: Draws tapered ticks and a tapered needle.
- * Uses geometrically derived centering to prevent 'off-center' drift.
  */
 const gaugeInstrumentsPlugin = {
   id: 'gaugeInstruments',
@@ -91,7 +90,6 @@ const gaugeInstrumentsPlugin = {
     const meta = chart.getDatasetMeta(0);
     if (!meta || !meta.data || !meta.data[0]) return;
 
-    // GEOMETRIC PRECISION: Extract center and radius directly from the arc meta
     const { x: centerX, y: centerY, innerRadius, outerRadius } = meta.data[0];
     
     const dataset = data.datasets[0];
@@ -102,12 +100,9 @@ const gaugeInstrumentsPlugin = {
 
     ctx.save();
 
-    // 1. Tapered Scale Ticks (pointing IN towards the gauge center)
     for (let i = 0; i <= 100; i += 20) {
       const angle = (i / 100) * 240 + 150;
       const rad = (angle * Math.PI) / 180;
-      
-      // Tapered triangle pointing towards the arc
       const xBase1 = centerX + Math.cos(rad - 0.02) * (innerRadius - 12);
       const yBase1 = centerY + Math.sin(rad - 0.02) * (innerRadius - 12);
       const xBase2 = centerX + Math.cos(rad + 0.02) * (innerRadius - 12);
@@ -124,11 +119,8 @@ const gaugeInstrumentsPlugin = {
       ctx.fill();
     }
 
-    // 2. Tapered Laser Needle
     const needleAngle = (value / total) * 240 + 150;
     const needleRad = (needleAngle * Math.PI) / 180;
-    
-    // Needle base is wider at innerRadius, tapers to point past outerRadius
     const xNBase1 = centerX + Math.cos(needleRad - 0.04) * (innerRadius - 15);
     const yNBase1 = centerY + Math.sin(needleRad - 0.04) * (innerRadius - 15);
     const xNBase2 = centerX + Math.cos(needleRad + 0.04) * (innerRadius - 15);
@@ -189,22 +181,27 @@ const phosphorGlowPlugin = {
 };
 
 /**
- * Arc Meter with Tapered Instruments and 'War-Room' Red.
+ * Arc Meter with Tapered Instruments.
+ * Supports specific CSS variable colors for dynamic drift logic.
  */
 function ArcMeter({
   value,
   label,
   subLabel,
   color = 'olive',
+  cssColorOverride,
 }: {
   value: number
   label: string
   subLabel: string
   color?: 'olive' | 'orange' | 'red'
+  cssColorOverride?: string
 }) {
-  const arcColor = color === 'red' 
-    ? resolveCssColor('--mantine-color-red-8', '#8e2018') 
-    : resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
+  const arcColor = cssColorOverride 
+    ? resolveCssColor(cssColorOverride, '#DE843B')
+    : color === 'red' 
+      ? resolveCssColor('--mantine-color-red-8', '#8e2018') 
+      : resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
   
   const trackColor = resolveCssColor('--mantine-color-gray-2', '#e9ecef')
 
@@ -235,18 +232,18 @@ function ArcMeter({
     <Box style={{ width: 140, height: 140, position: 'relative' }}>
       <Doughnut data={data} options={options} plugins={[gaugeInstrumentsPlugin]} />
       <Stack
-        gap={0}
+        gap={2}
         align="center"
         style={{
           position: 'absolute',
           inset: 0,
-          paddingTop: 44,
+          paddingTop: 54,
         }}
       >
-        <Text fw={900} fz={30} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fw={900} fz={28} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>
           {label}
         </Text>
-        <Text fz={10} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fz={9} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'IBM Plex Sans' }}>
           {subLabel}
         </Text>
       </Stack>
@@ -707,6 +704,21 @@ export default function DashboardPage() {
 
   const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.5' : 'olive.7'
 
+  /**
+   * Drift Danger Color Logic:
+   * 0: olive.6 (Green)
+   * 1-3: orange.3 (Amber/Yellow)
+   * 4-10: orange.5 (Warning Orange)
+   * > 10: red.8 (Red Bad)
+   */
+  const driftDangerColor = useMemo(() => {
+    const count = deviceHealthSummary.stale
+    if (count === 0) return '--mantine-color-olive-6'
+    if (count <= 3) return '--mantine-color-orange-3'
+    if (count <= 10) return '--mantine-color-orange-5'
+    return '--mantine-color-red-8'
+  }, [deviceHealthSummary.stale])
+
   const runRows = useMemo<RunRow[]>(() => {
     return runs
       .filter((r) => String(r?.kind || '').toLowerCase() !== 'heartbeat')
@@ -754,7 +766,7 @@ export default function DashboardPage() {
                 value={driftPercent} 
                 label={String(deviceHealthSummary.stale)} 
                 subLabel="Drift" 
-                color="orange" 
+                cssColorOverride={driftDangerColor}
               />
             </Group>
 
@@ -868,7 +880,7 @@ export default function DashboardPage() {
                 onSliceClick={(idx) => setPulseModalOpened(true)}
                 status={fleetStatus}
                 windowMode={pulseWindow}
-                fleetCount={deviceHealthSummary.healthy}
+                fleetCount={deviceHealthSummary.total}
               />
             ) : (
               <Group justify="center" h={200}><Loader size="sm" color="olive" /></Group>
