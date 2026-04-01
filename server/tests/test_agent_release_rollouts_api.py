@@ -143,6 +143,9 @@ def test_rollout_batch_creates_agent_update_command_history(client, db, admin_he
             "installer_kind": "powershell_installer",
             "metadata": {
                 "server_url": "https://api.example.com",
+                "versioned_payload_base_url": "https://example.com/releases/1.2.5",
+                "versioned_manifest_url": "https://example.com/releases/1.2.5/manifest.txt",
+                "versioned_hash_manifest_url": "https://example.com/releases/1.2.5/manifest.sha256",
             },
         },
     )
@@ -168,21 +171,18 @@ def test_rollout_batch_creates_agent_update_command_history(client, db, admin_he
     assert command.payload["source"] == "agent_rollout"
     assert command.payload["rollout_id"] == rollout_id
     assert command.payload["release_id"] == release_id
-    assert command.payload["payload_base_url"] == "https://feed.example.com/agent/releases/1.2.5"
-    assert (
-        command.payload["manifest_url"]
-        == "https://feed.example.com/agent/releases/1.2.5/manifest.txt"
-    )
     assert command.payload["server_url"] == "https://api.example.com"
+    assert command.payload["payload_base_url"] == "https://example.com/releases/1.2.5"
+    assert command.payload["manifest_url"] == "https://example.com/releases/1.2.5/manifest.txt"
     assert command.payload["install_args"] == [
         "-ServerUrl",
         "https://api.example.com",
         "-PayloadBaseUrl",
-        "https://feed.example.com/agent/releases/1.2.5",
+        "https://example.com/releases/1.2.5",
         "-ManifestUrl",
-        "https://feed.example.com/agent/releases/1.2.5/manifest.txt",
+        "https://example.com/releases/1.2.5/manifest.txt",
         "-HashManifestUrl",
-        "https://feed.example.com/agent/releases/1.2.5/manifest.sha256",
+        "https://example.com/releases/1.2.5/manifest.sha256",
     ]
 
     events = (

@@ -64,6 +64,7 @@ def test_update_script_supports_local_payload_hashes_and_transcript() -> None:
     assert "LocalPayloadDir" in text
     assert "manifest.sha256" in text
     assert "Assert-ManifestHashes" in text
+    assert '$_ -notin @("manifest.txt", "manifest.sha256")' in text
     assert "Update transcript" in text
     assert "BulkTokenId" in text
     assert "device_token.dpapi" in text
@@ -74,6 +75,7 @@ def test_prepare_release_script_generates_hash_manifest() -> None:
     text = PREPARE_RELEASE_SCRIPT.read_text(encoding="utf-8")
 
     assert 'hash_manifest_path="${payload_dir}/manifest.sha256"' in text
+    assert '! -name "manifest.sha256"' in text
     assert 'sha256sum "${rel}"' in text
     assert 'cp -f "${repair_path}" "${publish_dir}/Repair-BaselinerAgent.ps1"' in text
 

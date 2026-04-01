@@ -1207,6 +1207,15 @@ def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
             "succeeded": True,
         },
     )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._collect_recent_deployment_logs",
+        lambda **kwargs: {
+            "update_transcript_path": "C:\\ProgramData\\Baseliner\\logs\\update-command.log",
+            "update_transcript_tail": "update tail",
+            "installer_log_path": "C:\\ProgramData\\Baseliner\\logs\\installer.log",
+            "installer_log_tail": "installer tail",
+        },
+    )
 
     processed = process_device_commands_once(
         server="http://example", state_dir=str(tmp_path), client=client
@@ -1219,6 +1228,11 @@ def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
     out = json.loads(body["output"])
     assert out["version"] == "1.2.3"
     assert out["exit_code"] == 0
+    assert out["install_args"][-2:] == [
+        "-TranscriptPath",
+        str(tmp_path / "logs" / f"update-command-{cmd_id}.log"),
+    ]
+    assert out["deployment_logs"]["installer_log_tail"] == "installer tail"
 
 
 def test_process_device_commands_agent_update_hash_mismatch(monkeypatch, tmp_path):

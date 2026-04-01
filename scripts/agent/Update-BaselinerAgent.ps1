@@ -109,6 +109,7 @@ function Parse-HashManifest {
         $hash = ($parts[0] ?? "").Trim().ToLowerInvariant()
         $rel = ($parts[1] ?? "").Trim().TrimStart('*')
         if (-not $hash -or -not $rel) { continue }
+        if ($rel -in @("manifest.txt", "manifest.sha256")) { continue }
         $map[$rel] = $hash
     }
 
@@ -253,7 +254,7 @@ else {
 }
 
 $entries = Get-Content -LiteralPath $manifestPath | ForEach-Object { $_.Trim() } | Where-Object {
-    $_ -and -not $_.StartsWith("#")
+    $_ -and -not $_.StartsWith("#") -and $_ -notin @("manifest.txt", "manifest.sha256")
 }
 if (-not $entries -or $entries.Count -lt 2) {
     Write-Host "[FAIL] Payload manifest is empty or invalid: $ManifestUrl"

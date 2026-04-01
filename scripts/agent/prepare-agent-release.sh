@@ -26,7 +26,7 @@ fi
 
 (
   cd "${payload_dir}"
-  find . -type f ! -name "manifest.txt" -printf "%P\n" | LC_ALL=C sort > "${manifest_path}"
+  find . -type f ! -name "manifest.txt" ! -name "manifest.sha256" -printf "%P\n" | LC_ALL=C sort > "${manifest_path}"
   while IFS= read -r rel; do
     [[ -n "${rel}" ]] || continue
     sha256sum "${rel}"

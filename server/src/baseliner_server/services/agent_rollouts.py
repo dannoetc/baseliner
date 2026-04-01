@@ -70,8 +70,8 @@ def build_agent_update_command_payload(
         return payload
 
     payload_base_url = (
-        str(metadata.get("payload_base_url") or "").strip()
-        or str(metadata.get("versioned_payload_base_url") or "").strip()
+        str(metadata.get("versioned_payload_base_url") or "").strip()
+        or str(metadata.get("payload_base_url") or "").strip()
         or _derive_payload_base_url(download_url)
         or ""
     )
@@ -84,15 +84,15 @@ def build_agent_update_command_payload(
     )
 
     manifest_url = (
-        str(metadata.get("manifest_url") or "").strip()
-        or str(metadata.get("versioned_manifest_url") or "").strip()
+        str(metadata.get("versioned_manifest_url") or "").strip()
+        or str(metadata.get("manifest_url") or "").strip()
         or f"{payload_base_url}/manifest.txt"
     )
     manifest_url = _normalize_release_url(manifest_url, label="manifest_url")
 
     hash_manifest_url = (
-        str(metadata.get("hash_manifest_url") or "").strip()
-        or str(metadata.get("versioned_hash_manifest_url") or "").strip()
+        str(metadata.get("versioned_hash_manifest_url") or "").strip()
+        or str(metadata.get("hash_manifest_url") or "").strip()
     )
     if hash_manifest_url:
         hash_manifest_url = _normalize_release_url(hash_manifest_url, label="hash_manifest_url")

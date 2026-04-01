@@ -34,6 +34,7 @@ _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 _AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
 _COMMAND_COMPLETION_RETRY_LIMIT = 20
 _UPDATE_ERROR_TAIL_CHARS = 600
+_DEPLOYMENT_LOG_TAIL_CHARS = 4000
 ProgressFn = Callable[[str, str, str, dict[str, Any] | None], None]
 
 
@@ -123,6 +124,50 @@ def _truncate_utf8(text: str, limit_bytes: int = _MAX_TEXT_BYTES) -> str:
     if len(b) <= limit_bytes:
         return text
     return b[:limit_bytes].decode("utf-8", errors="ignore")
+
+
+def _read_text_tail(path: Path, *, max_chars: int = _DEPLOYMENT_LOG_TAIL_CHARS) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    return text[-max_chars:]
+
+
+def _collect_recent_deployment_logs(
+    *,
+    log_dir: Path,
+    since_epoch: float,
+    update_transcript_path: Path | None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "update_transcript_path": str(update_transcript_path) if update_transcript_path else None,
+        "update_transcript_tail": "",
+        "installer_log_path": None,
+        "installer_log_tail": "",
+    }
+
+    if update_transcript_path and update_transcript_path.exists():
+        result["update_transcript_tail"] = _read_text_tail(update_transcript_path)
+
+    if not log_dir.exists() or not log_dir.is_dir():
+        return result
+
+    installer_logs = [
+        p
+        for p in log_dir.glob("installer-*.log")
+        if p.is_file() and p.stat().st_mtime >= max(0.0, since_epoch - 5.0)
+    ]
+    if not installer_logs:
+        return result
+
+    installer_logs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    installer_path = installer_logs[0]
+    result["installer_log_path"] = str(installer_path)
+    result["installer_log_tail"] = _read_text_tail(installer_path)
+    return result
 
 
 def _collect_diagnostics(state: AgentState) -> dict[str, Any]:
@@ -1488,9 +1533,21 @@ def process_device_commands_once(
 
             state_path = Path(state_dir)
             update_dir = state_path / "updates"
+            log_dir = state_path / "logs"
             update_dir.mkdir(parents=True, exist_ok=True)
+            log_dir.mkdir(parents=True, exist_ok=True)
             ext = os.path.splitext(parsed.path or "")[1] or ".bin"
             target_path = update_dir / f"agent-update-{version}-{cmd_id}{ext}"
+            update_transcript_path = log_dir / f"update-command-{cmd_id}.log"
+            effective_install_args = list(install_args)
+            if installer_kind == "powershell_installer":
+                has_transcript_arg = any(
+                    str(arg).strip().lower() == "-transcriptpath" for arg in effective_install_args
+                )
+                if not has_transcript_arg:
+                    effective_install_args.extend(
+                        ["-TranscriptPath", str(update_transcript_path)]
+                    )
 
             report_progress(
                 "execute",
@@ -1509,11 +1566,17 @@ def process_device_commands_once(
                 "Launching update installer.",
                 {"installer_kind": installer_kind, "bytes_downloaded": bytes_downloaded},
             )
+            install_started_epoch = datetime.now().timestamp()
             install = _run_agent_update_installer(
                 installer_path=target_path,
                 installer_kind=installer_kind,
-                install_args=install_args,
+                install_args=effective_install_args,
                 timeout_s=timeout_seconds,
+            )
+            deployment_logs = _collect_recent_deployment_logs(
+                log_dir=log_dir,
+                since_epoch=install_started_epoch,
+                update_transcript_path=update_transcript_path,
             )
             report_progress(
                 "collect",
@@ -1530,7 +1593,7 @@ def process_device_commands_once(
                     "version": version,
                     "download_url": download_url,
                     "installer_kind": installer_kind,
-                    "install_args": install_args,
+                    "install_args": effective_install_args,
                     "bytes_downloaded": bytes_downloaded,
                     "sha256": sha256_actual,
                     "exit_code": install.get("exit_code"),
@@ -1539,6 +1602,7 @@ def process_device_commands_once(
                     "engine": install.get("engine"),
                     "reboot_required": bool(install.get("reboot_required")),
                     "cached_path": str(target_path),
+                    "deployment_logs": deployment_logs,
                 },
                 sort_keys=True,
             )
