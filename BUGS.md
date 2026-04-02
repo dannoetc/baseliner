@@ -51,6 +51,111 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260401-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-01`
+- Component: `agent`
+- Title: State index grew unbounded; stale resources never pruned after policy changes
+
+#### Symptoms
+
+- `state.json` accumulated index entries for resources removed from the policy.
+- On devices with frequent policy updates the index slowly grew, and transition tracking
+  compared against stale fingerprints that could never be seen again.
+
+#### Reproduction
+
+- Remove a resource from the policy. Run agent twice. Observe that the removed resource's
+  key remains in `resource_state_index` in `state.json`.
+
+#### Evidence
+
+- Code inspection: `_apply_resource_transitions` updated the index during the loop but
+  never removed entries for items absent from the current policy.
+
+#### Impact
+
+- Low immediate runtime impact (size-based LRU cap was a backstop). Correctness concern:
+  stale keys could produce misleading drift signals if a resource ID was reused across
+  policy versions with different semantics.
+
+#### Root Cause
+
+- No pruning step after the transition loop. The existing size-based eviction was the
+  only cleanup mechanism.
+
+#### Resolution
+
+- `agent/src/baseliner_agent/agent.py`: added `seen_keys` tracking during the transition
+  loop. After the loop, keys not present in `seen_keys` are deleted from `index` before
+  the size-cap eviction runs.
+- `agent/tests/test_resource_transitions.py`: added
+  `test_stale_keys_pruned_when_resource_removed_from_policy`.
+
+#### Verification
+
+- `cd agent && .venv/Scripts/python -m pytest tests/test_resource_transitions.py -q` — pass.
+
+#### Follow-ups
+
+- None.
+
+---
+
+### BUG-20260401-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-01`
+- Component: `agent`
+- Title: Transition evidence lacked before/after observed state; "remediated" events were unverifiable
+
+#### Symptoms
+
+- When a resource transitioned (drifted, remediated, state_changed), the `transition`
+  object in evidence only contained compliance flags and event_type. There was no snapshot
+  of the actual observed state before and after the change.
+- Auditors/operators could see "remediated" but could not verify what changed.
+
+#### Reproduction
+
+- Enforce mode run where a registry value is remediated. Inspect the run item evidence.
+  `evidence.transition` has no `observed_before`/`observed_after` fields.
+
+#### Evidence
+
+- Code inspection: `_apply_resource_transitions` built the transition dict from compliance
+  flags only; detect/validate `result` fields were not included.
+
+#### Impact
+
+- Compliance reports could not serve as evidence of remediation for audit purposes.
+  Any SOC 2 or CIS audit requiring "what was the value before and after" had no answer.
+
+#### Root Cause
+
+- Detect/validate `result` fields were available in `evidence["detect"]["result"]` and
+  `evidence["validate"]["result"]` but were not surfaced into the transition dict.
+
+#### Resolution
+
+- `agent/src/baseliner_agent/agent.py`: added `observed_before` and `observed_after`
+  to both winget and generic transition dicts, pulling from `detect.result` and
+  `validate.result` respectively.
+- `agent/tests/test_resource_transitions.py`: added
+  `test_generic_transition_carries_observed_before_and_after` and
+  `test_winget_transition_carries_observed_before_and_after`.
+
+#### Verification
+
+- `cd agent && .venv/Scripts/python -m pytest tests/test_resource_transitions.py -q` — pass.
+
+#### Follow-ups
+
+- None.
+
 ### BUG-20260331-001
 
 - Status: `fixed_pending_verify`
