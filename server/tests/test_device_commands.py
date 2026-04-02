@@ -9,6 +9,7 @@ from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     AdminKey,
     AdminScope,
+    DeviceAuthToken,
     Device,
     DeviceCommand,
     DeviceCommandStatus,
@@ -150,6 +151,39 @@ def test_get_device_command_detail_coerces_legacy_non_object_payload(
     body = resp.json()
     assert body["id"] == str(cmd.id)
     assert body["payload"] == {}
+
+
+def test_admin_command_views_redact_rotate_token_payload(client: TestClient, db, admin_headers):
+    device = _create_device(db, token="tok-redact")
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.rotate_token,
+        payload={
+            "new_token": "super-secret-token",
+            "new_token_id": str(uuid.uuid4()),
+            "old_token_id": str(uuid.uuid4()),
+        },
+        status=DeviceCommandStatus.pending,
+        created_at=_utcnow(),
+    )
+    db.add(cmd)
+    db.commit()
+
+    listing = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=admin_headers,
+    )
+    assert listing.status_code == 200, listing.text
+    listed_payload = (listing.json().get("items") or [])[0]["payload"]
+    assert listed_payload["new_token"] == "[redacted]"
+
+    detail = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd.id}",
+        headers=admin_headers,
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["payload"]["new_token"] == "[redacted]"
 
 
 def test_cancel_device_command_pending_and_leased(client: TestClient, db, admin_headers):
@@ -640,3 +674,55 @@ def test_device_command_worker_expires_stale_leased_commands(db):
     assert row is not None
     assert row.status == DeviceCommandStatus.expired
     assert row.error and "Lease expired before completion acknowledgment" in row.error
+
+
+def test_device_command_worker_revokes_new_token_for_expired_rotate_token_commands(db):
+    token = "worker-rotate-token"
+    device = _create_device(db, token=token)
+    new_tok = DeviceAuthToken(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        token_hash=hash_token("new-rotate-token"),
+        created_at=_utcnow() - timedelta(minutes=10),
+    )
+    db.add(new_tok)
+    db.flush()
+
+    pending_cmd = DeviceCommand(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        type=DeviceCommandType.rotate_token,
+        payload={
+            "new_token": "new-rotate-token",
+            "new_token_id": str(new_tok.id),
+            "old_token_id": None,
+        },
+        status=DeviceCommandStatus.pending,
+        created_at=_utcnow() - timedelta(hours=2),
+        expires_at=_utcnow() - timedelta(minutes=5),
+    )
+    db.add(pending_cmd)
+    db.commit()
+
+    test_session_factory = sessionmaker(
+        bind=db.get_bind(),
+        autoflush=False,
+        autocommit=False,
+        future=True,
+    )
+    processed = process_stale_leased_commands_batch_with_session_factory(
+        test_session_factory, batch_size=10
+    )
+    assert processed >= 1
+
+    db.expire_all()
+    row = db.get(DeviceCommand, pending_cmd.id)
+    assert row is not None
+    assert row.status == DeviceCommandStatus.expired
+    assert isinstance(row.payload, dict)
+    assert row.payload["new_token"] == "[redacted]"
+    assert row.error and "expired before the device leased it" in row.error
+
+    refreshed_tok = db.get(DeviceAuthToken, new_tok.id)
+    assert refreshed_tok is not None
+    assert refreshed_tok.revoked_at is not None

@@ -4,7 +4,15 @@ from datetime import datetime, timezone
 from baseliner_server.api.deps import hash_admin_key
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
-from baseliner_server.db.models import AdminKey, AdminScope, AuditLog, Device, DeviceStatus, Tenant
+from baseliner_server.db.models import (
+    AdminKey,
+    AdminScope,
+    AuditLog,
+    Device,
+    DeviceCommand,
+    DeviceStatus,
+    Tenant,
+)
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -139,6 +147,48 @@ def test_rotate_token_twice_revokes_previous_tokens(client: TestClient, db) -> N
     assert ok_three.status_code == 200
 
     assert token_one != token_two != token_three
+
+
+def test_schedule_rotate_token_returns_secret_once_and_redacts_command_views(
+    client: TestClient, db
+) -> None:
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    device = _enroll_device(client, headers=headers, device_key="ROTATION3")
+
+    scheduled = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/schedule-token-rotation",
+        headers=headers,
+    )
+    assert scheduled.status_code == 200, scheduled.text
+    scheduled_body = scheduled.json()
+    command_id = scheduled_body["command_id"]
+    minted_token = scheduled_body["token"]
+    assert minted_token
+
+    # Old token stays valid until the agent completes the rotation command.
+    old_ok = client.get("/api/v1/device/policy", headers=_device_headers(device["device_token"]))
+    assert old_ok.status_code == 200, old_ok.text
+
+    detail = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{command_id}",
+        headers=headers,
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["payload"]["new_token"] == "[redacted]"
+
+    listing = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device['device_id']}/commands",
+        headers=headers,
+    )
+    assert listing.status_code == 200, listing.text
+    matching = next(item for item in listing.json()["items"] if item["id"] == command_id)
+    assert matching["payload"]["new_token"] == "[redacted]"
+    assert matching["payload"]["new_token"] != minted_token
+
+    db.expire_all()
+    row = db.get(DeviceCommand, uuid.UUID(command_id))
+    assert row is not None
+    assert row.payload["new_token"] == minted_token
 
 
 def test_tenant_admin_cannot_target_other_tenant_device(client: TestClient, db) -> None:
