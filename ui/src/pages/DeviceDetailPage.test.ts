@@ -9,6 +9,7 @@ import {
   buildDeviceDetailQueryStateParams,
   classifyUpdateOfferFreshness,
   commandKindLabel,
+  extractCommandFailureTail,
   extractPolicyManagedWingetPackageIds,
   hasApplicationWorkflowOverflow,
   isUpdateHistoryCommand,
@@ -198,6 +199,37 @@ describe('device update command helpers', () => {
         created_at: '2026-03-15T17:00:00.000Z',
       })
     ).toBe(false)
+  })
+
+  test('extracts the last failed stderr lines for quick triage', () => {
+    expect(
+      extractCommandFailureTail({
+        id: 'cmd-failed',
+        type: 'agent_update',
+        status: 'failed',
+        payload: { version: '0.19.1' },
+        created_at: '2026-04-02T12:00:00.000Z',
+        output: JSON.stringify({
+          stderr: 'line one\nline two\nline three\nline four',
+          stdout: 'setup started',
+        }),
+        error: 'agent_update exit_code=1',
+      })
+    ).toEqual(['line two', 'line three', 'line four'])
+  })
+
+  test('falls back to command.error when structured output is unavailable', () => {
+    expect(
+      extractCommandFailureTail({
+        id: 'cmd-error',
+        type: 'one_off',
+        status: 'failed',
+        payload: { op: 'update_install' },
+        created_at: '2026-04-02T12:00:00.000Z',
+        output: null,
+        error: 'winget failed: installer reported access denied',
+      })
+    ).toEqual(['winget failed: installer reported access denied'])
   })
 })
 

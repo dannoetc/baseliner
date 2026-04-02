@@ -12,6 +12,7 @@ from baseliner_server.db.models import (
     ScriptLibraryScope,
     SoftwareLibraryItem,
     SoftwareLibraryScope,
+    SoftwareSourceType,
 )
 from baseliner_server.feed.signing import sign_bundle, verify_bundle
 from baseliner_server.services.feed_sync import sync_feed_once
@@ -144,3 +145,82 @@ def test_feed_status_endpoint(client) -> None:
     assert resp.status_code == 200, resp.text
     payload = resp.json()
     assert payload["channel"] == "stable"
+
+
+def test_feed_sync_defaults_missing_winget_source_for_existing_item(
+    db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private_key = Ed25519PrivateKey.generate()
+    public_key = _public_key_b64(private_key)
+    monkeypatch.setattr(settings, "feed_public_key", public_key)
+
+    software_item_id = uuid.uuid4()
+    software_version_id = uuid.uuid4()
+
+    db.add(
+        SoftwareLibraryItem(
+            id=software_item_id,
+            scope=SoftwareLibraryScope.global_,
+            tenant_id=None,
+            name="Mozilla Firefox",
+            source_type=SoftwareSourceType.winget,
+            winget_id="Mozilla.Firefox",
+            winget_source="winget",
+            active=True,
+            created_by_actor_type="feed",
+            created_by_actor_id="feed",
+        )
+    )
+    db.commit()
+
+    bundle = {
+        "schema_version": 1,
+        "feed_revision": "rev-missing-winget-source",
+        "published_at": "2026-04-02T18:00:00Z",
+        "channel": "stable",
+        "global_scripts": [],
+        "global_software": [
+            {
+                "id": str(software_item_id),
+                "name": "Mozilla Firefox",
+                "support_tier": "supported",
+                "source_type": "winget",
+                "winget_id": "Mozilla.Firefox",
+                "winget_source": None,
+                "latest_published_version_id": str(software_version_id),
+                "active": True,
+                "deprecated": False,
+                "versions": [
+                    {
+                        "version_id": str(software_version_id),
+                        "created_at": "2026-04-02T18:00:00Z",
+                        "status": "published",
+                        "schema_version": 1,
+                        "sha256": "def456",
+                        "definition_json": {"type": "winget.package"},
+                        "feed_channel": "stable",
+                    }
+                ],
+            }
+        ],
+    }
+    bundle["signature"] = {"alg": "ed25519", "sig": sign_bundle(bundle, private_key)}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/latest.meta"):
+            return httpx.Response(status_code=404)
+        return httpx.Response(status_code=200, json=bundle)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    outcome = sync_feed_once(
+        db,
+        base_url="https://feed.test/feed/v1",
+        channel="stable",
+        public_key=public_key,
+        http_client=client,
+    )
+
+    assert outcome.applied is True
+    software = db.get(SoftwareLibraryItem, software_item_id)
+    assert software is not None
+    assert software.winget_source == "winget"

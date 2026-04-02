@@ -43,6 +43,7 @@ import { api, type ApiError, type OperatorNotification, type TenantSummary } fro
 import { clearSession, loadSession, saveSession } from '../lib/auth'
 import { prefetchUiRoute } from '../routes/lazyPages'
 import SkipLink from '../components/layout/SkipLink'
+import classes from './Shell.module.css'
 
 const HEADER_H = 64
 
@@ -233,6 +234,12 @@ export default function Shell() {
     defaultValue: false,
   })
 
+  // Session-level read tracking for notifications
+  const [readNotificationIds, setReadIds] = useLocalStorage<string[]>({
+    key: 'baseliner.notifications.readIds',
+    defaultValue: [],
+  })
+
   const toggleNavCompact = () => setNavCompact((v) => !v)
 
   const navWidth = navCompact ? NAV_W_COMPACT : NAV_W
@@ -328,7 +335,11 @@ export default function Shell() {
     () => navItems.filter((item) => !item.adminOnly || hasOpsAccess),
     [hasOpsAccess]
   )
-  const unreadNotifications = useMemo(() => appNotifications.length, [appNotifications])
+
+  // Calculate unread count by filtering against session-read IDs
+  const unreadNotifications = useMemo(() => {
+    return appNotifications.filter(n => !readNotificationIds.includes(n.notification_id)).length
+  }, [appNotifications, readNotificationIds])
 
   const selectedTenantId = isOidc
     ? whoami?.user?.selected_tenant_id || whoami?.admin?.effective_tenant_id || session?.tenantId
@@ -529,6 +540,17 @@ export default function Shell() {
     navigate('/login')
   }
 
+  const markAsRead = (id: string) => {
+    if (!readNotificationIds.includes(id)) {
+      setReadIds([...readNotificationIds, id])
+    }
+  }
+
+  const acknowledgeAll = () => {
+    const allIds = appNotifications.map(n => n.notification_id)
+    setReadIds(Array.from(new Set([...readNotificationIds, ...allIds])))
+  }
+
   const searchDropdownVisible =
     searchQuery.trim().length > 0 && (searchLoading || searchError || searchResults.length > 0)
 
@@ -607,11 +629,15 @@ export default function Shell() {
       <Menu.Target>
         <Indicator
           inline
-          size={16}
+          size={18}
           offset={4}
           disabled={unreadNotifications === 0}
-          label={unreadNotifications > 9 ? '9+' : unreadNotifications}
-          color="red"
+          label={
+            <Text fw={900} fz={9} style={{ fontFamily: 'IBM Plex Mono' }}>
+              {unreadNotifications > 9 ? '9+' : unreadNotifications}
+            </Text>
+          }
+          color="red.8"
         >
           <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
             <IconBell size={23} />
@@ -621,45 +647,50 @@ export default function Shell() {
         <Menu.Dropdown>
         <Group justify="space-between" px="xs" pb={4}>
           <Text fw={700} size="sm">Notifications</Text>
+          <UnstyledButton onClick={acknowledgeAll}>
+            <Text fz={9} fw={800} c="dimmed" tt="uppercase" style={{ cursor: 'pointer' }}>
+              [ Acknowledge All ]
+            </Text>
+          </UnstyledButton>
         </Group>
         <Menu.Divider />
-        <ScrollArea type="auto" h={260}>
+        <ScrollArea type="auto" h={280}>
           <Stack gap={6} p="xs">
             {appNotifications.length === 0 ? (
-              <Text c="dimmed" size="sm">No notifications yet.</Text>
+              <Text c="dimmed" size="sm" ta="center" py="xl">No notifications yet.</Text>
             ) : (
-              appNotifications.slice(0, 25).map((item) => (
-                <Paper
-                  key={item.notification_id}
-                  withBorder
-                  p="xs"
-                  onClick={() => {
-                    if (item.route) navigate(item.route)
-                  }}
-                  style={{
-                    background: 'rgba(125, 148, 95, 0.08)',
-                    textDecoration: 'none',
-                    color: 'inherit',
-                    cursor: item.route ? 'pointer' : 'default',
-                  }}
-                >
-                  <Group justify="space-between" align="flex-start" wrap="nowrap">
-                    <Text fw={600} size="sm">{item.title}</Text>
-                    <Text size="xs" c="dimmed">{new Date(item.created_at).toLocaleTimeString()}</Text>
-                  </Group>
-                  <Text size="xs" mt={2}>{item.message}</Text>
-                  <Group mt={6}>
-                    <Text size="xs" c={notificationColor(item.level)} fw={700} tt="uppercase">
-                      {item.level}
-                    </Text>
-                    {item.actor ? (
-                      <Text size="xs" c="dimmed">
-                        {item.actor}
+              appNotifications.slice(0, 25).map((item) => {
+                const isRead = readNotificationIds.includes(item.notification_id)
+                return (
+                  <Box
+                    key={item.notification_id}
+                    onClick={() => {
+                      markAsRead(item.notification_id)
+                      if (item.route) navigate(item.route)
+                    }}
+                    className={`${classes.notificationItem} ${isRead ? classes.notificationRead : classes.notificationUnread} ${!isRead ? classes.auraBox : ''}`}
+                    style={{ cursor: item.route ? 'pointer' : 'default' }}
+                  >
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Text fw={700} size="sm">{item.title}</Text>
+                      <Text size="xs" c="dimmed" className={classes.mono}>
+                        {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
                       </Text>
-                    ) : null}
-                  </Group>
-                </Paper>
-              ))
+                    </Group>
+                    <Text size="xs" mt={2} c={isRead ? 'dimmed' : 'gray.8'}>{item.message}</Text>
+                    <Group mt={6} justify="space-between">
+                      <Text size="xs" c={notificationColor(item.level)} fw={800} tt="uppercase" style={{ fontSize: rem(9) }}>
+                        [{item.level}]
+                      </Text>
+                      {item.actor && (
+                        <Text fz={8} c="dimmed" tt="uppercase" fw={600}>
+                          {item.actor}
+                        </Text>
+                      )}
+                    </Group>
+                  </Box>
+                )
+              })
             )}
           </Stack>
         </ScrollArea>

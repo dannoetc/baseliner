@@ -118,11 +118,11 @@ describe('DashboardPage', () => {
 
     renderPage()
 
-    expect(await screen.findByText('Triage Cockpit')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^Open incident center$/i })).toBeInTheDocument()
+    expect(await screen.findByText('Triage Stream')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Console$/i })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Incidents$/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /Open in Incident Center/i })).not.toBeInTheDocument()
-    expect(screen.getByText('Pulse pattern')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^Review$/i })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Open incident center/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Operational Pulse')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Command runner stalled/i })).toBeInTheDocument()
   })
 })

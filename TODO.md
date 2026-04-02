@@ -45,6 +45,16 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Extend tenant release/sync coverage to `agent-rollout-worker`
+  - Scope:
+    - Update the control-plane tenant release/sync path so `agent-rollout-worker` is updated alongside `api`, `ui`, and `integration-worker`.
+    - Add rollout verification that fails when `agent-rollout-worker` remains on an older API image after a reported successful sync.
+    - Document manual recovery for tenants already drifting on the rollout-worker path.
+  - Acceptance:
+    - A standard tenant release updates `agent-rollout-worker` without manual `kubectl set image`.
+    - Release verification fails closed if the rollout-worker image does not match the requested API release.
+    - `agent_update` rollout payloads use the latest server contract immediately after a successful tenant release.
+
 - [ ] Make control-plane release/sync automation fail closed and document operator recovery
   - Scope:
     - Patch `scripts/release_instance_images.sh` to fail on non-2xx responses from control-plane rollout/sync API calls.

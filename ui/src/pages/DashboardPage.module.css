@@ -2,7 +2,7 @@
     position: relative;
     min-height: 100vh;
     padding: 24px;
-    padding-bottom: 100px; /* Space for the dock */
+    padding-bottom: 120px; /* Space for the dock */
     background-color: var(--mantine-color-gray-0);
     font-family: 'IBM Plex Sans', sans-serif;
     overflow-x: hidden;
@@ -20,53 +20,60 @@
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
 }
 
+.healthyText {
+    color: var(--mantine-color-olive-6);
+    font-weight: 800;
+}
+
 /* Base Glass Card */
 .glassCard {
     position: relative;
     background: rgba(255, 255, 255, 0.7);
     backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.4);
-    overflow: visible !important; /* Allow pseudo-brackets to show */
+    border: 1.5px solid rgba(255, 255, 255, 0.5);
+    overflow: visible !important;
+    transition: transform 0.2s ease;
 }
 
-/* L-Bracket Aura via Pseudo-Element */
+/* 
+   CONTOUR RIM HIGHLIGHT (The 'L-Bracket' Refinement) 
+   Follows rounding, tapers off at ends, feels like a glow highlight.
+*/
 .auraBox::after {
     content: '';
     position: absolute;
-    bottom: -2px;
-    left: -2px;
-    width: calc(100% + 2px);
-    height: calc(100% + 2px);
-    border-bottom: 2px solid rgba(0, 0, 0, 0.1);
-    border-left: 2px solid rgba(0, 0, 0, 0.1);
+    inset: -2px; /* Wrap slightly outside */
+    border-bottom: 2.5px solid var(--aura-color, rgba(0,0,0,0.1));
+    border-left: 2.5px solid var(--aura-color, rgba(0,0,0,0.1));
+    border-radius: inherit; /* MATCH THE CARD ROUNDING */
     pointer-events: none;
-    z-index: -1;
-    transition: all 0.3s ease;
+    z-index: 5;
+    /* Taper the ends of the L-shape so it's not a harsh line */
+    mask-image: linear-gradient(45deg, black 20%, transparent 80%);
+    -webkit-mask-image: linear-gradient(45deg, black 20%, transparent 80%);
+    transition: all 0.4s ease;
 }
 
 /* Specific Brackets with Glow */
 .headerAura::after {
-    border-bottom-color: var(--mantine-color-olive-6);
-    border-left-color: var(--mantine-color-olive-6);
-    filter: drop-shadow(-4px 4px 8px rgba(116, 129, 92, 0.2));
+    --aura-color: var(--mantine-color-olive-6);
+    filter: drop-shadow(-4px 4px 6px rgba(116, 129, 92, 0.3));
 }
 
 @keyframes triageHeartbeat {
-    0% { opacity: 0.3; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.2)); }
-    50% { opacity: 1; filter: drop-shadow(-6px 6px 12px rgba(247, 157, 77, 0.5)); }
-    100% { opacity: 0.3; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.2)); }
+    0% { opacity: 0.4; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.3)); }
+    50% { opacity: 1; filter: drop-shadow(-8px 8px 14px rgba(247, 157, 77, 0.6)); }
+    100% { opacity: 0.4; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.3)); }
 }
 
 .triageAuraActive::after {
-    border-bottom-color: var(--mantine-color-orange-5);
-    border-left-color: var(--mantine-color-orange-5);
+    --aura-color: var(--mantine-color-orange-5);
     animation: triageHeartbeat 4s infinite cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .pulseAura::after {
-    border-bottom-color: var(--mantine-color-olive-5);
-    border-left-color: var(--mantine-color-olive-5);
-    filter: drop-shadow(-4px 4px 8px rgba(116, 129, 92, 0.15));
+    --aura-color: var(--mantine-color-olive-5);
+    filter: drop-shadow(-4px 4px 8px rgba(116, 129, 92, 0.2));
 }
 
 /* Floating Command Dock */
@@ -82,23 +89,22 @@
     background: rgba(255, 255, 255, 0.85);
     backdrop-filter: blur(16px);
     border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.5);
+    border: 1.5px solid rgba(255, 255, 255, 0.6);
     box-shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.15);
 }
 
 .commandDock::after {
     content: '';
     position: absolute;
-    bottom: -2px;
-    left: -2px;
-    width: calc(100% + 2px);
-    height: calc(100% + 2px);
-    border-bottom: 2.5px solid var(--mantine-color-gray-4);
-    border-left: 2.5px solid var(--mantine-color-gray-4);
+    inset: -2px;
+    border-bottom: 3px solid var(--mantine-color-gray-4);
+    border-left: 3px solid var(--mantine-color-gray-4);
     border-radius: 18px;
     pointer-events: none;
     z-index: -1;
-    filter: drop-shadow(-4px 4px 10px rgba(0, 0, 0, 0.05));
+    mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+    -webkit-mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+    filter: drop-shadow(-4px 4px 10px rgba(0, 0, 0, 0.08));
 }
 
 .pulseStrip {
@@ -108,7 +114,7 @@
     border: 1px solid var(--mantine-color-gray-2);
     margin-bottom: 4px;
     cursor: pointer;
-    transition: all 0.1s ease;
+    transition: all 0.15s ease;
 }
 
 .pulseStrip:hover {
@@ -120,13 +126,13 @@
 /* Vector Trace Analyzer Styles */
 .traceContainer {
     position: relative;
-    height: 180px;
-    background: rgba(15, 20, 18, 0.88); /* Desaturated Charcoal */
-    backdrop-filter: blur(10px);
-    border-radius: 10px;
+    height: 200px;
+    background: rgba(15, 20, 18, 0.94);
+    backdrop-filter: blur(12px);
+    border-radius: 14px;
     overflow: hidden;
     cursor: crosshair;
-    border: 1px solid rgba(108, 139, 61, 0.2);
+    border: 1.5px solid rgba(108, 139, 61, 0.3);
 }
 
 .traceGrid {
@@ -134,45 +140,53 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
-    background-size: 30px 30px;
+    background-size: 40px 40px;
     background-image: 
-        linear-gradient(to right, rgba(108, 139, 61, 0.08) 1.5px, transparent 1.5px),
-        linear-gradient(to bottom, rgba(108, 139, 61, 0.08) 1.5px, transparent 1.5px);
+        linear-gradient(to right, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px),
+        linear-gradient(to bottom, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px);
 }
 
-/* Graticule Readouts */
 .graticule {
     position: absolute;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 8.5px;
-    font-weight: 700;
-    color: rgba(108, 139, 61, 0.4);
+    font-size: 10px;
+    font-weight: 800;
+    color: rgba(108, 139, 61, 0.85);
+    background: rgba(15, 20, 18, 0.7);
+    backdrop-filter: blur(4px);
+    padding: 2px 6px;
+    border-radius: 4px;
     pointer-events: none;
-    z-index: 2;
+    z-index: 15;
     text-transform: uppercase;
+    letter-spacing: 0.5px;
 }
 
-.graticuleTL { top: 8px; left: 10px; }
-.graticuleTR { top: 8px; right: 10px; }
-.graticuleBL { bottom: 8px; left: 10px; }
-.graticuleBR { bottom: 8px; right: 10px; }
+.graticuleTL { top: 12px; left: 12px; }
+.graticuleTR { top: 12px; right: 12px; }
+.graticuleBL { bottom: 12px; left: 12px; }
+.graticuleBR { bottom: 12px; right: 12px; }
 
 .yScale {
     position: absolute;
-    right: 10px;
+    right: 12px;
     height: 100%;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     padding: 30px 0;
     pointer-events: none;
-    z-index: 2;
+    z-index: 15;
 }
 
 .yScaleMark {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 8px;
-    color: rgba(108, 139, 61, 0.3);
+    font-size: 10px;
+    font-weight: 800;
+    color: rgba(108, 139, 61, 0.6);
+    background: rgba(15, 20, 18, 0.5);
+    padding: 0 4px;
+    border-radius: 2px;
 }
 
 .scanningBar {
@@ -180,42 +194,49 @@
     top: 0;
     bottom: 0;
     width: 1px;
-    background: rgba(255, 255, 255, 0.4);
-    box-shadow: 0 0 10px rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.7);
     pointer-events: none;
-    z-index: 10;
+    z-index: 20;
     will-change: left;
 }
 
 .traceHud {
     position: absolute;
-    top: 15px;
+    top: 25px;
     pointer-events: none;
-    z-index: 20;
-    background: rgba(15, 20, 18, 0.95);
-    border: 1.5px solid var(--mantine-color-olive-6);
-    padding: 6px 10px;
-    border-radius: 6px;
-    box-shadow: -4px 4px 15px rgba(0,0,0,0.6);
+    z-index: 30;
+    background: rgba(15, 20, 18, 0.98);
+    border: 2px solid var(--mantine-color-olive-6);
+    padding: 8px 12px;
+    border-radius: 8px;
+    box-shadow: -6px 6px 20px rgba(0,0,0,0.8);
     will-change: left;
 }
 
 .traceHudLabel {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 800;
     color: var(--mantine-color-olive-5);
-    letter-spacing: 0.5px;
+    letter-spacing: 1px;
 }
 
 .traceHudValue {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
     color: white;
 }
 
-/* Scanline Effect */
+/* Fleet Wave Hover Styles */
+.fleetWaveContainer {
+    position: relative;
+    width: 100%;
+    height: 84px;
+    cursor: crosshair;
+}
+
 .scanline {
     position: absolute;
     top: 0;
@@ -225,18 +246,80 @@
     background: linear-gradient(
         to bottom,
         rgba(255, 255, 255, 0) 0%,
-        rgba(255, 255, 255, 0.03) 50%,
+        rgba(255, 255, 255, 0.04) 50%,
         rgba(255, 255, 255, 0) 100%
     );
-    background-size: 100% 4px;
+    background-size: 100% 6px;
     pointer-events: none;
     z-index: 5;
-    opacity: 0.4;
+    opacity: 0.5;
 }
 
-@media (max-width: 62em) {
+/* Live Signal Pulse Animation with Radiating Ripple */
+@keyframes signalPulseCore {
+    0% { transform: scale(0.85); opacity: 0.8; }
+    50% { transform: scale(1.1); opacity: 1; }
+    100% { transform: scale(0.85); opacity: 0.8; }
+}
+
+@keyframes signalRipple {
+    0% { transform: scale(1); opacity: 0.6; border-width: 1.5px; }
+    100% { transform: scale(3.5); opacity: 0; border-width: 0.5px; }
+}
+
+.liveDot {
+    position: relative;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--mantine-color-neon-5); /* Neon Signal Green from theme.ts */
+    box-shadow: 0 0 8px var(--mantine-color-neon-5), 0 0 14px rgba(204, 255, 0, 0.4);
+    animation: signalPulseCore 2s infinite ease-in-out;
+}
+
+.liveDot::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    border: 1.5px solid var(--mantine-color-neon-5);
+    animation: signalRipple 2s infinite cubic-bezier(0.4, 0, 0.2, 1);
+    pointer-events: none;
+}
+
+@media (max-width: 48em) {
+    .dashboardRoot {
+        padding: 12px;
+        padding-bottom: 140px;
+    }
+
+    .headerGroupMobile {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 24px !important;
+    }
+
+    .headerWaveMobile {
+        margin-inline: 0 !important;
+        max-width: none !important;
+    }
+
+    .statusStackMobile {
+        align-items: center !important;
+        text-align: center;
+    }
+
     .commandDock {
-        width: 95%;
-        bottom: 12px;
+        width: 96%;
+        bottom: 8px;
+        padding: 10px 16px;
+    }
+
+    .traceContainer {
+        height: 180px;
+    }
+
+    .graticule {
+        font-size: 8px;
     }
 }

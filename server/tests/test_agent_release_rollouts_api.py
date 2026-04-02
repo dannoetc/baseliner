@@ -177,6 +177,7 @@ def test_rollout_batch_creates_agent_update_command_history(client, db, admin_he
     assert command.payload["install_args"] == [
         "-ServerUrl",
         "https://api.example.com",
+        "-SkipEnroll",
         "-PayloadBaseUrl",
         "https://example.com/releases/1.2.5",
         "-ManifestUrl",

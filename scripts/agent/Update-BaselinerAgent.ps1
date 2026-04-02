@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$ServerUrl = "",
+    [switch]$SkipEnroll,
     [string]$PayloadBaseUrl = "",
     [string]$ManifestUrl = "",
     [string]$HashManifestUrl = "",
@@ -180,6 +181,10 @@ if (($BulkTokenId -and -not $BulkSecret) -or ($BulkSecret -and -not $BulkTokenId
     Write-Host "[FAIL] -BulkTokenId and -BulkSecret must be provided together."
     exit 1
 }
+if ($ReEnroll -and $SkipEnroll) {
+    Write-Host "[FAIL] -SkipEnroll and -ReEnroll cannot be used together."
+    exit 1
+}
 
 if (-not $LocalPayloadDir -and -not $PayloadBaseUrl) {
     $feed = ($FeedBaseUrl ?? "").Trim().TrimEnd("/")
@@ -296,7 +301,11 @@ if (-not $programData) { $programData = "C:\ProgramData" }
 $tokenPath = Join-Path $programData "Baseliner\device_token.dpapi"
 $hasExistingToken = Test-Path -LiteralPath $tokenPath
 $hasEnrollmentMaterial = (-not [string]::IsNullOrWhiteSpace($EnrollToken)) -or (-not [string]::IsNullOrWhiteSpace($BulkTokenId))
-$requiresEnrollment = $ReEnroll.IsPresent -or (-not $hasExistingToken)
+$requiresEnrollment = $ReEnroll.IsPresent -or ((-not $SkipEnroll.IsPresent) -and (-not $hasExistingToken))
+
+if ($SkipEnroll.IsPresent -and -not $hasExistingToken) {
+    Write-Host "[WARN] -SkipEnroll was requested but no device token was found. The updater will proceed without bootstrap enrollment."
+}
 
 if ($requiresEnrollment -and -not $hasEnrollmentMaterial) {
     Write-Host "[FAIL] This device is not enrolled. Pass -EnrollToken or -BulkTokenId/-BulkSecret so the updater can complete bootstrap enrollment."

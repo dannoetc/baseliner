@@ -350,6 +350,88 @@ def test_retry_run_uses_apply_only_evidence(db, monkeypatch):
     assert run.status == "succeeded"
 
 
+def test_retry_run_accepts_apply_that_started_before_step_but_finished_after(db, monkeypatch):
+    monkeypatch.setattr(settings, "remediation_worker_enabled", False)
+    device = _create_device(db, token="inflight-apply-token")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    step_started = now
+    apply_started = now - timedelta(minutes=1)
+    apply_ended = now + timedelta(minutes=1)
+
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={"source": "auto_playbook"},
+        status=DeviceCommandStatus.succeeded,
+        created_at=step_started,
+        leased_at=step_started,
+        completed_at=step_started,
+    )
+    db.add(cmd)
+    db.flush()
+
+    run = RemediationPlaybookRun(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app",
+        trigger_reason="heuristic_repeated_failures",
+        status="running",
+    )
+    db.add(run)
+    db.flush()
+    step = RemediationPlaybookStep(
+        playbook_run_id=run.id,
+        step_ordinal=1,
+        step_type="retry_run",
+        status="running",
+        command_id=cmd.id,
+        started_at=step_started,
+    )
+    db.add(step)
+    db.flush()
+
+    apply_run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.apply,
+        started_at=apply_started,
+        ended_at=apply_ended,
+        summary={},
+    )
+    db.add(apply_run)
+    db.flush()
+    db.add(
+        RunItem(
+            run_id=apply_run.id,
+            ordinal=0,
+            resource_type="winget.package",
+            resource_id="vendor.app",
+            status_detect=StepStatus.ok,
+            status_remediate=StepStatus.ok,
+            status_validate=StepStatus.ok,
+            compliant_before=False,
+            compliant_after=True,
+            changed=False,
+            evidence={},
+            error={},
+        )
+    )
+    db.commit()
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+    db.commit()
+    assert processed == 1
+    db.refresh(step)
+    db.refresh(run)
+    assert step.status == "succeeded"
+    assert step.run_id == apply_run.id
+    assert run.terminal_reason == "resource_recovered_after_retry"
+    assert run.status == "succeeded"
+
+
 def test_terminal_reason_forces_consistent_failed_status(db, monkeypatch):
     monkeypatch.setattr(settings, "remediation_worker_enabled", False)
     device = _create_device(db, token="terminal-consistency-token")

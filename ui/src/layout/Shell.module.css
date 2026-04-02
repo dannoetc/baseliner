@@ -1,0 +1,40 @@
+.notificationItem {
+    position: relative;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    transition: all 0.2s ease;
+    overflow: visible !important;
+    background: transparent;
+}
+
+.notificationUnread {
+    background: rgba(125, 148, 95, 0.08);
+}
+
+.notificationRead {
+    opacity: 0.6;
+}
+
+/* Dark L-Bracket Rim Highlight (System Assets / Command Dock style) */
+.notificationUnread::after {
+    content: '';
+    position: absolute;
+    inset: -1.5px;
+    border-bottom: 2px solid var(--mantine-color-gray-6);
+    border-left: 2px solid var(--mantine-color-gray-6);
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 5;
+    /* Taper the ends */
+    mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+    -webkit-mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+}
+
+.notificationItem:hover {
+    background: rgba(125, 148, 95, 0.12);
+}
+
+.mono {
+    font-family: 'IBM Plex Mono', monospace;
+}

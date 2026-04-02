@@ -167,6 +167,8 @@ type CommandRecord = {
   completed_at?: string
   last_progress_message?: string | null
   progress_state?: string | null
+  output?: unknown
+  error?: string | null
 }
 
 type TimelineEvent =
@@ -257,6 +259,38 @@ export function parseCommandOutput(
   } catch {
     return { parsed: null, rawJson: trimmed }
   }
+}
+
+function trimCommandEvidenceLine(value: string, maxLength: number = 220): string {
+  const normalized = value.replace(/\s+/g, ' ').trim()
+  if (!normalized) return ''
+  if (normalized.length <= maxLength) return normalized
+  return `${normalized.slice(0, maxLength - 1).trimEnd()}…`
+}
+
+export function extractCommandFailureTail(command: CommandRecord, maxLines: number = 3): string[] {
+  const { parsed, rawJson } = parseCommandOutput(command.output)
+  const parsedStderr = typeof parsed?.stderr === 'string' ? parsed.stderr : ''
+  const parsedError = typeof parsed?.error === 'string' ? parsed.error : ''
+  const parsedStdout = typeof parsed?.stdout === 'string' ? parsed.stdout : ''
+  const commandError = typeof command.error === 'string' ? command.error : ''
+
+  const primaryEvidence =
+    parsedStderr.trim() ||
+    parsedError.trim() ||
+    commandError.trim() ||
+    parsedStdout.trim() ||
+    (!parsed ? rawJson.trim() : '')
+
+  if (!primaryEvidence) return []
+
+  const lines = primaryEvidence
+    .split(/\r?\n/g)
+    .map((line) => trimCommandEvidenceLine(line))
+    .filter(Boolean)
+
+  if (!lines.length) return []
+  return lines.slice(-Math.max(1, maxLines))
 }
 
 function coerceStringArray(value: unknown): string[] {
@@ -2701,29 +2735,48 @@ export default function DeviceDetailPage() {
                     </Text>
                   ) : (
                     recentUpdateCommands.map((cmd) => (
-                      <button
-                        key={cmd.id}
-                        type="button"
-                        className={classes.patchEventRow}
-                        onClick={() => openCommandModal(cmd.id, 'Recent update activity')}
-                      >
-                        <Group justify="space-between" align="flex-start" wrap="nowrap">
-                          <Stack gap={2}>
-                            <Text size="sm" fw={700}>
-                              {commandKindLabel(cmd)}
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                              {cmd.last_progress_message ||
-                                (cmd.completed_at
-                                  ? new Date(cmd.completed_at).toLocaleString()
-                                  : new Date(cmd.created_at || '').toLocaleString())}
-                            </Text>
-                          </Stack>
-                          <Badge variant="light" color={updateStatusTone(String(cmd.progress_state ?? cmd.status))}>
-                            {String(cmd.progress_state ?? cmd.status).replace(/_/g, ' ')}
-                          </Badge>
-                        </Group>
-                      </button>
+                      (() => {
+                        const failureTail = extractCommandFailureTail(cmd)
+                        return (
+                          <button
+                            key={cmd.id}
+                            type="button"
+                            className={classes.patchEventRow}
+                            onClick={() => openCommandModal(cmd.id, 'Recent update activity')}
+                          >
+                            <Group justify="space-between" align="flex-start" wrap="nowrap">
+                              <Stack gap={2}>
+                                <Text size="sm" fw={700}>
+                                  {commandKindLabel(cmd)}
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  {cmd.last_progress_message ||
+                                    (cmd.completed_at
+                                      ? new Date(cmd.completed_at).toLocaleString()
+                                      : new Date(cmd.created_at || '').toLocaleString())}
+                                </Text>
+                                {failureTail.length > 0 ? (
+                                  <Stack gap={2} mt={2}>
+                                    {failureTail.map((line, index) => (
+                                      <Text
+                                        key={`${cmd.id}-failure-tail-${index}`}
+                                        size="xs"
+                                        c="red.7"
+                                        className={classes.patchEventErrorLine}
+                                      >
+                                        {line}
+                                      </Text>
+                                    ))}
+                                  </Stack>
+                                ) : null}
+                              </Stack>
+                              <Badge variant="light" color={updateStatusTone(String(cmd.progress_state ?? cmd.status))}>
+                                {String(cmd.progress_state ?? cmd.status).replace(/_/g, ' ')}
+                              </Badge>
+                            </Group>
+                          </button>
+                        )
+                      })()
                     ))
                   )}
                 </Stack>

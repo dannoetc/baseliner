@@ -727,7 +727,7 @@ def sync_queue_item_for_playbook_run(
         select(IncidentActionQueue).where(
             IncidentActionQueue.tenant_id == playbook_run.tenant_id,
             IncidentActionQueue.playbook_run_id == playbook_run.id,
-            IncidentActionQueue.status == "pending",
+            IncidentActionQueue.status.in_(["pending", "approved"]),
         )
     )
     if row is not None:

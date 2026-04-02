@@ -64,9 +64,11 @@ type Severity = 'Critical' | 'Warning' | 'Info'
 
 type RunRow = {
   id: string
+  deviceId: string
   host: string
   os: string
   status: string
+  date: string
   time: string
   duration: string
   durationSeconds: number
@@ -85,6 +87,8 @@ const laserNeedlePlugin = {
   id: 'laserNeedle',
   afterDatasetDraw(chart: any) {
     const { ctx, data, chartArea: { width, height } } = chart;
+    if (!data.datasets || !data.datasets[0]) return;
+    
     const dataset = data.datasets[0];
     const value = dataset.data[0];
     const total = dataset.data[0] + dataset.data[1];
@@ -92,8 +96,11 @@ const laserNeedlePlugin = {
     
     const centerX = width / 2;
     const centerY = height / 2;
-    const outerRadius = chart.getDatasetMeta(0).data[0].outerRadius;
-    const innerRadius = chart.getDatasetMeta(0).data[0].innerRadius;
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data[0]) return;
+    
+    const outerRadius = meta.data[0].outerRadius;
+    const innerRadius = meta.data[0].innerRadius;
     
     const rad = (angle * Math.PI) / 180;
     const x1 = centerX + Math.cos(rad) * innerRadius;
@@ -116,47 +123,63 @@ const laserNeedlePlugin = {
 };
 
 /**
- * Phosphor Glow Plugin for the Vector Trace Analyzer.
- * Adds additive glow and subtle jitter to the signal line.
+ * Safety-Guarded Phosphor Glow Plugin.
  */
 const phosphorGlowPlugin = {
   id: 'phosphorGlow',
-  beforeDatasetDraw(chart: any, args: any) {
+  beforeDatasetDraw(chart: any) {
     const { ctx } = chart;
     ctx.save();
-    // Use additive blending for that 'light on glass' feel
     ctx.globalCompositeOperation = 'lighter';
   },
   afterDatasetDraw(chart: any, args: any) {
     const { ctx } = chart;
-    const dataset = chart.getDatasetMeta(args.index);
+    const datasetMeta = chart.getDatasetMeta(args.index);
+    if (!datasetMeta || !datasetMeta.dataset) {
+      ctx.restore();
+      return;
+    }
+
+    const options = datasetMeta.dataset.options;
+    if (!options || !options.borderColor) {
+      ctx.restore();
+      return;
+    }
     
-    if (dataset.type === 'line') {
-      ctx.shadowBlur = 8;
-      ctx.shadowColor = dataset.dataset.options.borderColor;
-      ctx.stroke(); // Draw again with shadow
+    if (datasetMeta.type === 'line') {
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = options.borderColor;
+      ctx.stroke(); 
+    } else if (datasetMeta.type === 'bar') {
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = options.borderColor;
+      ctx.stroke();
     }
     ctx.restore();
   }
 };
 
 /**
- * Arc Meter with 'War-Room' Red and laser line.
+ * Arc Meter with Tapered Instruments and 'War-Room' Red.
  */
 function ArcMeter({
   value,
   label,
   subLabel,
   color = 'olive',
+  cssColorOverride,
 }: {
   value: number
   label: string
   subLabel: string
   color?: 'olive' | 'orange' | 'red'
+  cssColorOverride?: string
 }) {
-  const arcColor = color === 'red' 
-    ? resolveCssColor('--mantine-color-red-8', '#8e2018') 
-    : resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
+  const arcColor = cssColorOverride 
+    ? resolveCssColor(cssColorOverride, '#DE843B')
+    : color === 'red' 
+      ? resolveCssColor('--mantine-color-red-8', '#8e2018') 
+      : resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d')
   
   const trackColor = resolveCssColor('--mantine-color-gray-2', '#e9ecef')
 
@@ -185,20 +208,20 @@ function ArcMeter({
 
   return (
     <Box style={{ width: 140, height: 140, position: 'relative' }}>
-      <Doughnut data={data} options={options} plugins={[laserNeedlePlugin]} />
+      <Doughnut data={data} options={options} plugins={[gaugeInstrumentsPlugin]} />
       <Stack
-        gap={0}
+        gap={2}
         align="center"
         style={{
           position: 'absolute',
           inset: 0,
-          paddingTop: 44,
+          paddingTop: 54,
         }}
       >
-        <Text fw={900} fz={30} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fw={900} fz={28} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>
           {label}
         </Text>
-        <Text fz={10} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fz={9} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'IBM Plex Sans' }}>
           {subLabel}
         </Text>
       </Stack>
@@ -207,9 +230,22 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Refined high-performance diagnostic instrument.
+ * Vector Trace Analyzer: Normalized continuous signal for 7d and 24h.
+ * Calibrated so signal never exceeds [ 100 ] graticule.
  */
-function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick: (idx: number) => void }) {
+function TelemetryTrace({ 
+  points, 
+  onSliceClick,
+  status,
+  windowMode,
+  fleetCount
+}: { 
+  points: any[]; 
+  onSliceClick: (idx: number) => void;
+  status: string;
+  windowMode: string;
+  fleetCount: number;
+}) {
   const scanBarRef = useRef<HTMLDivElement>(null)
   const hudRef = useRef<HTMLDivElement>(null)
   const hudTimeRef = useRef<HTMLDivElement>(null)
@@ -220,33 +256,60 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
   const buckets = useMemo(() => {
-    return points.slice(-40).map((p: any) => ({
-      total: p.runs_total,
-      failed: p.runs_failed,
-      time: p.bucket ? p.bucket.split('T')[1]?.substring(0, 5) : '00:00'
-    }))
-  }, [points])
+    const is7d = windowMode === '7d'
+    const totalPoints = is7d ? 42 : 24
+    const intervalHours = is7d ? 4 : 1
+    const result = []
+    const now = new Date()
+    now.setMinutes(0, 0, 0)
+
+    for (let i = totalPoints - 1; i >= 0; i--) {
+      const startTime = new Date(now.getTime() - (i * intervalHours) * 60 * 60 * 1000)
+      const endTime = new Date(startTime.getTime() + (intervalHours * 60 * 60 * 1000))
+      
+      let total = 0
+      let failed = 0
+      points.forEach(p => {
+        const pTime = new Date(p.bucket).getTime()
+        if (pTime >= startTime.getTime() && pTime < endTime.getTime()) {
+          total += p.runs_total
+          failed += p.runs_failed
+        }
+      })
+      
+      const label = is7d 
+        ? `${startTime.getMonth() + 1}/${startTime.getDate()} ${startTime.getHours()}:00`
+        : startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+
+      result.push({ total, failed, time: label })
+    }
+    return result
+  }, [points, windowMode])
+
+  const maxEvents = Math.max(...buckets.map(b => b.total), 5)
+  const normalize = (val: number) => (val / maxEvents) * 80
 
   const chartData = {
     labels: buckets.map(b => b.time),
     datasets: [
       {
-        label: 'Success Signal',
-        data: buckets.map(b => b.total - b.failed),
+        label: 'Signal',
+        data: buckets.map(b => normalize(b.total - b.failed)),
         borderColor: olive6,
-        borderWidth: 1.5,
-        tension: 0.2, // Jagged tension
+        backgroundColor: 'rgba(108, 139, 61, 0.05)',
+        borderWidth: 2.5, 
+        stepped: true as const,
         pointRadius: 0,
-        fill: false,
+        fill: true,
       },
       {
-        label: 'Failure Interference',
-        data: buckets.map(b => b.failed ? 18 : 0),
+        label: 'Interference',
+        data: buckets.map(b => b.failed ? 90 : 0),
+        backgroundColor: 'rgba(142, 32, 24, 0.4)',
         borderColor: red8,
-        backgroundColor: red8,
         borderWidth: 1,
         type: 'bar' as const,
-        barThickness: 1.5,
+        barThickness: 8,
       }
     ],
   }
@@ -254,14 +317,17 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
   const options = {
     responsive: true,
     maintainAspectRatio: false,
-    animation: false, // Performance
+    animation: false,
+    layout: {
+      padding: { left: 60, right: 60, top: 30, bottom: 30 }
+    },
     plugins: { 
       legend: { display: false }, 
       tooltip: { enabled: false },
     },
     scales: {
       x: { display: false },
-      y: { display: false, min: 0, max: 20 },
+      y: { display: false, min: 0, max: 100 },
     }
   }
 
@@ -270,14 +336,14 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
     const rect = containerRef.current.getBoundingClientRect()
     const x = e.clientX - rect.left
     const width = rect.width
-    const idx = Math.floor((x / width) * buckets.length)
+    const chartWidth = width - 120
+    const relativeX = Math.max(0, Math.min(chartWidth, x - 60))
+    const idx = Math.floor((relativeX / chartWidth) * buckets.length)
     const data = buckets[Math.max(0, Math.min(buckets.length - 1, idx))]
 
-    // Update DOM directly for performance (60fps)
     scanBarRef.current.style.left = `${x}px`
     scanBarRef.current.style.opacity = '1'
-    
-    hudRef.current.style.left = `${Math.min(x + 15, width - 120)}px`
+    hudRef.current.style.left = `${Math.min(x + 15, width - 160)}px`
     hudRef.current.style.opacity = '1'
     
     if (hudTimeRef.current) hudTimeRef.current.innerText = `TIME // ${data.time}`
@@ -294,20 +360,26 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
         if (hudRef.current) hudRef.current.style.opacity = '0'
       }}
       onClick={(e) => {
-        const rect = containerRef.current!.getBoundingClientRect()
-        const x = e.clientX - rect.left
-        const idx = Math.floor((x / rect.width) * buckets.length)
-        onSliceClick(idx)
+        if (!containerRef.current) return
+        const rect = containerRef.current.getBoundingClientRect()
+        const x = e.clientX - rect.left - 60
+        const chartWidth = rect.width - 120
+        const idx = Math.floor((x / chartWidth) * buckets.length)
+        onSliceClick(Math.max(0, Math.min(buckets.length - 1, idx)))
       }}
     >
       <div className={classes.traceGrid} />
       <div className={classes.scanline} />
       
-      {/* Graticules */}
-      <div className={`${classes.graticule} ${classes.graticuleTL}`}>MODE: SIGNAL_TRACE_V2</div>
-      <div className={`${classes.graticule} ${classes.graticuleTR}`}>SMPL: 32ms / DIV</div>
-      <div className={`${classes.graticule} ${classes.graticuleBL}`}>SRC: FLEET_TELEMETRY</div>
-      <div className={`${classes.graticule} ${classes.graticuleBR}`}>REF: 783131DC</div>
+      <div className={`${classes.graticule} ${classes.graticuleTL}`}>
+        STATUS: {status === 'Stable' ? 'SIGNAL_LOCKED' : status.toUpperCase()}
+      </div>
+      <div className={`${classes.graticule} ${classes.graticuleTR}`}>
+        WINDOW: {windowMode.toUpperCase()}_REALTIME
+      </div>
+      <div className={`${classes.graticule} ${classes.graticuleBL}`}>
+        FLEET: {fleetCount}_ENDPOINT{fleetCount === 1 ? '' : 'S'}
+      </div>
 
       <div className={classes.yScale}>
         <div className={classes.yScaleMark}>[ 100 ]</div>
@@ -324,7 +396,7 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
         </Stack>
       </Box>
 
-      <Box style={{ height: '100%', padding: '20px 0' }}>
+      <Box style={{ height: '100%', padding: '0' }}>
         <Chart type="line" data={chartData as any} options={options as any} plugins={[phosphorGlowPlugin]} />
       </Box>
     </Box>
@@ -332,23 +404,21 @@ function TelemetryTrace({ points, onSliceClick }: { points: any[]; onSliceClick:
 }
 
 /**
- * Enhanced Fleet Activity Wave.
+ * Fleet Activity Wave with 'Instrument Hover' HUD.
  */
-function SteppedPulse({
-  dataPoints,
-  height = 80,
-}: {
-  dataPoints: number[]
-  height?: number
-}) {
-  const safePoints = dataPoints.length ? dataPoints : [0, 0, 0, 0, 0, 0, 0, 0]
+function FleetActivityWave({ dataPoints }: { dataPoints: number[] }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const scanBarRef = useRef<HTMLDivElement>(null)
+  const hudRef = useRef<HTMLDivElement>(null)
+  const hudDataRef = useRef<HTMLDivElement>(null)
+  
   const olive6 = resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
   
   const data = {
-    labels: safePoints.map((_, idx) => idx),
+    labels: dataPoints.map((_, idx) => idx),
     datasets: [
       {
-        data: safePoints,
+        data: dataPoints,
         borderColor: olive6,
         borderWidth: 2,
         fill: true,
@@ -371,14 +441,42 @@ function SteppedPulse({
     responsive: true,
     maintainAspectRatio: false,
     plugins: { legend: { display: false }, tooltip: { enabled: false } },
-    scales: {
-      x: { display: false },
-      y: { display: false, min: 0 },
-    },
+    scales: { x: { display: false }, y: { display: false, min: 0 } },
+  }
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!containerRef.current || !scanBarRef.current || !hudRef.current) return
+    const rect = containerRef.current.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const width = rect.width
+    const idx = Math.floor((x / width) * dataPoints.length)
+    const val = dataPoints[Math.max(0, Math.min(dataPoints.length - 1, idx))]
+
+    scanBarRef.current.style.left = `${x}px`
+    scanBarRef.current.style.opacity = '1'
+    hudRef.current.style.left = `${Math.min(x + 10, width - 80)}px`
+    hudRef.current.style.opacity = '1'
+    if (hudDataRef.current) hudDataRef.current.innerText = `SIGNAL: ${val}`
   }
 
   return (
-    <Box style={{ width: '100%', height, position: 'relative' }}>
+    <Box 
+      className={classes.fleetWaveContainer} 
+      ref={containerRef}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => {
+        if (scanBarRef.current) scanBarRef.current.style.opacity = '0'
+        if (hudRef.current) hudRef.current.style.opacity = '0'
+      }}
+    >
+      <div ref={scanBarRef} className={classes.scanningBar} style={{ opacity: 0, zIndex: 6 }} />
+      <Box 
+        ref={hudRef} 
+        className={classes.traceHud} 
+        style={{ opacity: 0, top: 0, padding: '2px 6px', border: '1px solid var(--mantine-color-olive-6)' }}
+      >
+        <Text ref={hudDataRef} className={classes.traceHudLabel} style={{ fontSize: '8px' }} />
+      </Box>
       <Chart type="line" data={data as any} options={options as any} />
     </Box>
   )
@@ -387,7 +485,15 @@ function SteppedPulse({
 /**
  * Equalizer Ribbon inside the Floating Command Dock.
  */
-function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id: string) => void }) {
+function EqualizerRibbon({ 
+  runs, 
+  onRunClick,
+  deviceNameById 
+}: { 
+  runs: RunRow[]; 
+  onRunClick: (id: string) => void;
+  deviceNameById: Record<string, string>;
+}) {
   const maxDuration = Math.max(...runs.map(r => r.durationSeconds), 10)
   
   return (
@@ -395,9 +501,6 @@ function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id
       <Group justify="space-between" mb={6} px="xs">
         <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
           Activity Command Dock
-        </Text>
-        <Text fz={9} c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>
-          Signal Intensity: Newer → Brighter
         </Text>
       </Group>
       <Box style={{ height: 36, display: 'flex', alignItems: 'flex-end', gap: 3 }}>
@@ -407,13 +510,18 @@ function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id
           const color = isFailed ? 'var(--mantine-color-red-8)' : 'var(--mantine-color-olive-5)'
           const recencyOpacity = Math.max(0.2, 1 - (idx / runs.length))
           
+          const resolvedHost = deviceNameById[run.deviceId] || run.host
+          const finalHost = (resolvedHost && !/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(resolvedHost)) ? resolvedHost : '[System Run]'
+
           return (
             <MantineTooltip
               key={run.id}
               label={
                 <Stack gap={0}>
-                  <Text fw={900} fz="xs" style={{ fontFamily: 'IBM Plex Sans' }}>{run.host}</Text>
-                  <Text fz={10} style={{ fontFamily: 'IBM Plex Sans' }}>{run.os} • {run.duration}</Text>
+                  <Text fw={900} fz="xs" style={{ fontFamily: 'IBM Plex Sans' }}>{finalHost}</Text>
+                  <Text fz={10} style={{ fontFamily: 'IBM Plex Sans' }}>
+                    {run.date} // {run.time} • {run.duration}
+                  </Text>
                 </Stack>
               }
               withArrow
@@ -512,6 +620,73 @@ const durationInSeconds = (start?: string | null, end?: string | null) => {
   return Math.max(0, Math.round((endDate.getTime() - startDate.getTime()) / 1000))
 }
 
+/**
+ * Unified Gauge Instruments Plugin: Draws tapered ticks and a tapered needle.
+ */
+const gaugeInstrumentsPlugin = {
+  id: 'gaugeInstruments',
+  afterDatasetDraw(chart: any) {
+    const { ctx, data } = chart;
+    if (!data.datasets || !data.datasets[0]) return;
+    
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data[0]) return;
+
+    const { x: centerX, y: centerY, innerRadius, outerRadius } = meta.data[0];
+    
+    const dataset = data.datasets[0];
+    const value = dataset.data[0];
+    const total = dataset.data[0] + dataset.data[1];
+    const tickColor = 'rgba(0, 0, 0, 0.12)';
+    const needleColor = dataset.backgroundColor[0];
+
+    ctx.save();
+
+    for (let i = 0; i <= 100; i += 20) {
+      const angle = (i / 100) * 240 + 150;
+      const rad = (angle * Math.PI) / 180;
+      
+      const xBase1 = centerX + Math.cos(rad - 0.02) * (innerRadius - 12);
+      const yBase1 = centerY + Math.sin(rad - 0.02) * (innerRadius - 12);
+      const xBase2 = centerX + Math.cos(rad + 0.02) * (innerRadius - 12);
+      const yBase2 = centerY + Math.sin(rad + 0.02) * (innerRadius - 12);
+      const xTip = centerX + Math.cos(rad) * (innerRadius - 3);
+      const yTip = centerY + Math.sin(rad) * (innerRadius - 3);
+
+      ctx.beginPath();
+      ctx.moveTo(xBase1, yBase1);
+      ctx.lineTo(xBase2, yBase2);
+      ctx.lineTo(xTip, yTip);
+      ctx.closePath();
+      ctx.fillStyle = tickColor;
+      ctx.fill();
+    }
+
+    const needleAngle = (value / total) * 240 + 150;
+    const needleRad = (needleAngle * Math.PI) / 180;
+    
+    const xNBase1 = centerX + Math.cos(needleRad - 0.04) * (innerRadius - 15);
+    const yNBase1 = centerY + Math.sin(needleRad - 0.04) * (innerRadius - 15);
+    const xNBase2 = centerX + Math.cos(needleRad + 0.04) * (innerRadius - 15);
+    const yNBase2 = centerY + Math.sin(needleRad + 0.04) * (innerRadius - 15);
+    const xNTip = centerX + Math.cos(needleRad) * (outerRadius + 8);
+    const yNTip = centerY + Math.sin(needleRad) * (outerRadius + 8);
+
+    ctx.beginPath();
+    ctx.moveTo(xNBase1, yNBase1);
+    ctx.lineTo(xNBase2, yNBase2);
+    ctx.lineTo(xNTip, yNTip);
+    ctx.closePath();
+    
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = needleColor;
+    ctx.fillStyle = needleColor;
+    ctx.fill();
+
+    ctx.restore();
+  }
+};
+
 export default function DashboardPage() {
   const navigate = useNavigate()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -540,7 +715,7 @@ export default function DashboardPage() {
 
     const [devicesResult, runsResult, triageResult, pulseResult] = await Promise.allSettled([
       fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
-      api.listRuns({ limit: 80 }),
+      api.listRuns({ limit: 100 }),
       api.listIncidentCenterIncidents({ window: pulseWindow, status: 'active', limit: 100 }),
       api.getDashboardPulse({ window: pulseWindow }),
     ])
@@ -558,7 +733,7 @@ export default function DashboardPage() {
     loadData(false)
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') loadData(true)
-    }, 30_000)
+    }, 20_000)
     return () => window.clearInterval(intervalId)
   }, [loadData])
 
@@ -583,7 +758,15 @@ export default function DashboardPage() {
     return 'Stable'
   }, [deviceHealthSummary, triageItems, driftPercent])
 
-  const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.7' : 'olive.7'
+  const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.5' : 'olive.7'
+
+  const driftDangerColor = useMemo(() => {
+    const count = deviceHealthSummary.stale
+    if (count === 0) return '--mantine-color-olive-6'
+    if (count <= 3) return '--mantine-color-orange-3'
+    if (count <= 10) return '--mantine-color-orange-5'
+    return '--mantine-color-red-8'
+  }, [deviceHealthSummary.stale])
 
   const runRows = useMemo<RunRow[]>(() => {
     return runs
@@ -591,20 +774,24 @@ export default function DashboardPage() {
       .slice(0, 60)
       .map((r) => ({
         id: r.id,
-        host: r.device_hostname || r.hostname || r.id,
+        deviceId: r.device_id || '',
+        host: r.device_hostname || r.hostname || '',
         os: [r.device_os, r.device_os_version].filter(Boolean).join(' ') || '—',
         status: normalizeStatus(r?.status || r?.summary?.status || 'unknown'),
-        time: formatRelativeTime(r.started_at),
+        date: new Date(r.started_at).toLocaleDateString([], { month: 'short', day: '2-digit' }),
+        time: new Date(r.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
         duration: formatDuration(r.started_at, r.ended_at),
         durationSeconds: durationInSeconds(r.started_at, r.ended_at),
       }))
   }, [runs])
 
   const sparkMetrics = useMemo(() => {
-    const counts = Array(20).fill(0)
-    runs.slice(0, 100).forEach(r => {
-      const idx = Math.floor(Math.random() * 20)
-      counts[idx]++
+    const counts = Array(24).fill(0)
+    const now = new Date()
+    runs.forEach(r => {
+      const diffMs = now.getTime() - new Date(r.started_at).getTime()
+      const hourIdx = 23 - Math.floor(diffMs / (1000 * 60 * 60))
+      if (hourIdx >= 0 && hourIdx < 24) counts[hourIdx]++
     })
     return counts
   }, [runs])
@@ -618,33 +805,41 @@ export default function DashboardPage() {
       {/* POSTURE HORIZON (INTEGRATED HEADER) */}
       <Card radius="xl" className={`${classes.glassCard} ${classes.auraBox} ${classes.headerAura}`} mb="xl" p={0}>
         <Box style={{ padding: '24px 32px', position: 'relative', zIndex: 2 }}>
-          <Group justify="space-between" align="center" wrap="nowrap">
+          <Group justify="space-between" align="center" wrap="nowrap" className={classes.headerGroupMobile}>
             <Group gap={48} wrap="nowrap">
               <ArcMeter 
                 value={compliancePercent} 
                 label={`${compliancePercent}%`} 
                 subLabel="Compliance" 
               />
-              <Box style={{ width: 1.5, height: 80, backgroundColor: 'rgba(0,0,0,0.08)', borderRadius: 1 }} />
+              <Box style={{ width: 1.5, height: 80, backgroundColor: 'rgba(0,0,0,0.08)', borderRadius: 1 }} visibleFrom="sm" />
               <ArcMeter 
                 value={driftPercent} 
                 label={String(deviceHealthSummary.stale)} 
                 subLabel="Drift" 
-                color="orange" 
+                cssColorOverride={driftDangerColor}
               />
             </Group>
 
-            <Box style={{ flex: 1, maxWidth: 520, marginInline: 40 }}>
+            <Box style={{ flex: 1, maxWidth: 520, marginInline: 40 }} className={classes.headerWaveMobile}>
               <Group justify="space-between" mb={6}>
                 <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                   Fleet Activity Wave
                 </Text>
-                <Badge variant="dot" color="olive" size="sm">Signal Live</Badge>
+                <Badge 
+                  variant="filled" 
+                  color="olive.6" 
+                  size="sm" 
+                  leftSection={<div className={classes.liveDot} />}
+                  styles={{ label: { color: 'white', fontWeight: 800, fontSize: rem(9) } }}
+                >
+                  Signal Live
+                </Badge>
               </Group>
-              <SteppedPulse dataPoints={sparkMetrics} height={84} />
+              <FleetActivityWave dataPoints={sparkMetrics} />
             </Box>
 
-            <Stack gap={2} align="flex-end" style={{ minWidth: 180 }}>
+            <Stack gap={2} align="flex-end" style={{ minWidth: 180 }} className={classes.statusStackMobile}>
               <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                 Operational Status
               </Text>
@@ -652,7 +847,9 @@ export default function DashboardPage() {
                 {fleetStatus}
               </Text>
               <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
-                {deviceHealthSummary.healthy} Healthy Endpoints
+                {deviceHealthSummary.healthy}{' '}
+                <span className={classes.healthyText}>Healthy</span>{' '}
+                Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
               </Text>
             </Stack>
           </Group>
@@ -669,7 +866,6 @@ export default function DashboardPage() {
           <Group justify="space-between" mb="md">
             <Stack gap={2}>
               <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Triage Stream</Text>
-              <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Priority Incident Queue</Text>
             </Stack>
             <Button
               component={Link}
@@ -724,7 +920,6 @@ export default function DashboardPage() {
             <Group justify="space-between" mb="md">
               <Stack gap={2}>
                 <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Operational Pulse</Text>
-                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Vector Trace Analyzer</Text>
               </Stack>
               <Select
                 size="xs"
@@ -739,15 +934,22 @@ export default function DashboardPage() {
             {pulseData ? (
               <TelemetryTrace 
                 points={pulseData.points} 
-                onSliceClick={(idx) => setPulseModalOpened(true)} 
+                onSliceClick={(idx) => setPulseModalOpened(true)}
+                status={fleetStatus}
+                windowMode={pulseWindow}
+                fleetCount={deviceHealthSummary.healthy}
               />
             ) : (
-              <Group justify="center" h={180}><Loader size="sm" color="olive" /></Group>
+              <Group justify="center" h={200}><Loader size="sm" color="olive" /></Group>
             )}
           </Card>
 
           {/* SYSTEM ASSETS */}
-          <Card radius="lg" p="lg" className={classes.glassCard}>
+          <Card 
+            radius="lg" 
+            p="lg" 
+            className={`${classes.glassCard} ${classes.auraBox} ${classes.pulseAura}`}
+          >
             <Group justify="space-between" mb="md">
               <Text fw={900} fz="lg" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>System Assets</Text>
               <Button component={Link} to="/devices" size="xs" variant="subtle" color="olive">
@@ -783,6 +985,7 @@ export default function DashboardPage() {
       <EqualizerRibbon 
         runs={runRows} 
         onRunClick={(id) => setSelectedRunId(id)} 
+        deviceNameById={deviceNameById}
       />
 
       <OperationalPulseModal

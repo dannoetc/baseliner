@@ -313,17 +313,23 @@ def enqueue_update_command(
     if device is None or not device_supports_update_command(device, op):
         return None, False
 
-    existing = db.scalar(
-        select(DeviceCommand)
-        .where(
-            DeviceCommand.tenant_id == tenant_id,
-            DeviceCommand.device_id == device_id,
-            DeviceCommand.type == DeviceCommandType.one_off,
-            DeviceCommand.status.in_([DeviceCommandStatus.pending, DeviceCommandStatus.leased]),
-        )
-        .order_by(DeviceCommand.created_at.desc())
+    active_commands = list(
+        db.scalars(
+            select(DeviceCommand)
+            .where(
+                DeviceCommand.tenant_id == tenant_id,
+                DeviceCommand.device_id == device_id,
+                DeviceCommand.type == DeviceCommandType.one_off,
+                DeviceCommand.status.in_(
+                    [DeviceCommandStatus.pending, DeviceCommandStatus.leased]
+                ),
+            )
+            .order_by(DeviceCommand.created_at.desc())
+        ).all()
     )
-    if existing is not None and is_update_command(existing):
+    for existing in active_commands:
+        if not is_update_command(existing):
+            continue
         existing_payload = existing.payload if isinstance(existing.payload, dict) else {}
         if str(existing_payload.get("op") or "").strip().lower() == op:
             return existing, False

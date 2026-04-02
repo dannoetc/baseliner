@@ -148,6 +148,14 @@ class RotateEnrollTokenSecretResponse(BaseModel):
     bulk_token_instructions: str
 
 
+class ScheduleTokenRotationResponse(BaseModel):
+    device_id: str
+    tenant_id: str
+    token: str = Field(description="Returned only once; store securely.")
+    command_id: str
+    expires_at: datetime
+
+
 class AssignPolicyRequest(BaseModel):
     device_id: str
     policy_name: str
@@ -448,6 +456,7 @@ __all__ = [
     "CreateEnrollTokenRequest",
     "CreateEnrollTokenResponse",
     "RotateEnrollTokenSecretResponse",
+    "ScheduleTokenRotationResponse",
     # assignments
     "AssignPolicyRequest",
     "AssignPolicyResponse",

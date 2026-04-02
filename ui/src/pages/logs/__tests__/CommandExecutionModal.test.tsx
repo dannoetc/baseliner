@@ -202,4 +202,43 @@ describe('CommandExecutionModal', () => {
     expect(await screen.findByText('Device HQ-LAPTOP-22')).toBeTruthy()
     expect(screen.getByText('Recent activity')).toBeTruthy()
   })
+
+  test('renders readable upgrade evidence for agent updates', async () => {
+    vi.mocked(getDeviceCommand).mockResolvedValue({
+      ...commandBase,
+      type: 'agent_update',
+      output: JSON.stringify({
+        exit_code: 1,
+        engine: 'pwsh',
+        download_url: 'https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1',
+        sha256: 'abc123',
+        cached_path: 'C:\\ProgramData\\Baseliner\\updates\\agent-update.ps1',
+        install_args: ['-ServerUrl', 'https://api-dbcheck.baseliner.online', '-SkipEnroll'],
+        stderr_truncated: true,
+        update_transcript_path: 'C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log',
+        stderr_tail:
+          '[FAIL] EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll).',
+        stderr:
+          '#< CLIXML\n<Objs><S>[INFO] Update transcript: C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log</S><S>[FAIL] EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll).</S></Objs>',
+      }),
+      error: 'agent_update exit_code=1',
+    })
+    vi.mocked(listDeviceCommandEvents).mockResolvedValue({
+      items: timelineEvents,
+      limit: 500,
+      total: timelineEvents.length,
+    })
+
+    renderModal()
+
+    expect(await screen.findByRole('tab', { name: 'Upgrade run' })).toBeTruthy()
+    expect(screen.getByText('Stored endpoint output was truncated.')).toBeTruthy()
+    expect(screen.getByText('Upgrade only')).toBeTruthy()
+    expect(screen.getByText('C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log')).toBeTruthy()
+    expect(
+      screen.getAllByText(
+        /EnrollToken or BulkTokenId\/BulkSecret is required for initial enrollment/i,
+      ).length,
+    ).toBeGreaterThan(0)
+  })
 })

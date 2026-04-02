@@ -18,6 +18,7 @@ import {
 } from '@mantine/core'
 import { showNotification } from '@mantine/notifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import ConfirmDangerModal from './ConfirmDangerModal'
 import * as adminApi from '../../lib/adminApi'
 import workspaceClasses from '../../styles/workspaceChrome.module.css'
 
@@ -25,6 +26,12 @@ type UpdateScopeType = 'tenant' | 'device' | 'group'
 type UpdateSource = 'winget' | 'windows_update'
 type UpdateClass = 'security' | 'quality'
 type RebootPolicy = 'defer' | 'allow'
+type ScheduleActionType =
+  | 'trigger_run'
+  | 'run_library_script'
+  | 'playbook_scan'
+  | 'update_scan'
+  | 'update_install'
 
 type WorkflowsPanelProps = {
   tenantId: string | null
@@ -41,24 +48,35 @@ function prettyScope(scopeType: string, scopeId?: string | null) {
   return `${scopeType}:${scopeId}`
 }
 
+function isUpdateScheduleAction(actionType: string) {
+  return actionType === 'update_scan' || actionType === 'update_install'
+}
+
 export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
   const queryClient = useQueryClient()
   const [approvalScopeType, setApprovalScopeType] = useState<UpdateScopeType>('tenant')
   const [approvalScopeId, setApprovalScopeId] = useState('')
   const [approvalStatus, setApprovalStatus] = useState<'approved' | 'paused'>('approved')
   const [approvalReason, setApprovalReason] = useState('')
+  const [approvalRebootPolicy, setApprovalRebootPolicy] = useState<RebootPolicy>('defer')
+  const [approvalUseWinget, setApprovalUseWinget] = useState(true)
+  const [approvalUseWindowsUpdate, setApprovalUseWindowsUpdate] = useState(true)
+  const [approvalUseSecurity, setApprovalUseSecurity] = useState(true)
+  const [approvalUseQuality, setApprovalUseQuality] = useState(true)
   const [scheduleName, setScheduleName] = useState('Nightly update sweep')
   const [scheduleScopeType, setScheduleScopeType] = useState<UpdateScopeType>('tenant')
   const [scheduleScopeId, setScheduleScopeId] = useState('')
-  const [scheduleActionType, setScheduleActionType] = useState<
-    'trigger_run' | 'run_library_script' | 'playbook_scan' | 'update_scan' | 'update_install'
-  >('update_scan')
+  const [scheduleActionType, setScheduleActionType] = useState<ScheduleActionType>('update_scan')
   const [scheduleIntervalSeconds, setScheduleIntervalSeconds] = useState<number | ''>(3600)
-  const [rebootPolicy, setRebootPolicy] = useState<RebootPolicy>('defer')
-  const [useWinget, setUseWinget] = useState(true)
-  const [useWindowsUpdate, setUseWindowsUpdate] = useState(true)
-  const [useSecurity, setUseSecurity] = useState(true)
-  const [useQuality, setUseQuality] = useState(true)
+  const [scheduleEnabled, setScheduleEnabled] = useState(true)
+  const [scheduleRebootPolicy, setScheduleRebootPolicy] = useState<RebootPolicy>('defer')
+  const [scheduleUseWinget, setScheduleUseWinget] = useState(true)
+  const [scheduleUseWindowsUpdate, setScheduleUseWindowsUpdate] = useState(true)
+  const [scheduleUseSecurity, setScheduleUseSecurity] = useState(true)
+  const [scheduleUseQuality, setScheduleUseQuality] = useState(true)
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null)
+  const [deleteScheduleTarget, setDeleteScheduleTarget] =
+    useState<adminApi.AutomationScheduleRecord | null>(null)
   const [schedules, setSchedules] = useState<adminApi.AutomationScheduleRecord[]>([])
 
   const summaryQ = useQuery({
@@ -91,26 +109,78 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
   }, [tenantId])
 
   const selectedSources = [
-    ...(useWinget ? (['winget'] as const) : []),
-    ...(useWindowsUpdate ? (['windows_update'] as const) : []),
+    ...(approvalUseWinget ? (['winget'] as const) : []),
+    ...(approvalUseWindowsUpdate ? (['windows_update'] as const) : []),
   ]
   const selectedClasses = [
-    ...(useSecurity ? (['security'] as const) : []),
-    ...(useQuality ? (['quality'] as const) : []),
+    ...(approvalUseSecurity ? (['security'] as const) : []),
+    ...(approvalUseQuality ? (['quality'] as const) : []),
+  ]
+  const scheduleSelectedSources = [
+    ...(scheduleUseWinget ? (['winget'] as const) : []),
+    ...(scheduleUseWindowsUpdate ? (['windows_update'] as const) : []),
+  ]
+  const scheduleSelectedClasses = [
+    ...(scheduleUseSecurity ? (['security'] as const) : []),
+    ...(scheduleUseQuality ? (['quality'] as const) : []),
   ]
   const approvalScopeIdValue =
     approvalScopeType === 'tenant' ? null : approvalScopeId.trim() || null
-  const isUpdateSchedule =
-    scheduleActionType === 'update_scan' || scheduleActionType === 'update_install'
+  const isEditingSchedule = editingScheduleId !== null
+  const isUpdateSchedule = isUpdateScheduleAction(scheduleActionType)
   const schedulePayloadPreview = useMemo(() => {
     if (!isUpdateSchedule) return {}
     return {
-      sources: selectedSources,
-      windows_classifications: selectedClasses,
-      reboot_policy: rebootPolicy,
+      sources: scheduleSelectedSources,
+      windows_classifications: scheduleSelectedClasses,
+      reboot_policy: scheduleRebootPolicy,
     }
-  }, [isUpdateSchedule, rebootPolicy, selectedClasses, selectedSources])
+  }, [isUpdateSchedule, scheduleRebootPolicy, scheduleSelectedClasses, scheduleSelectedSources])
   const actionDisabled = selectedSources.length === 0 || selectedClasses.length === 0
+  const scheduleActionDisabled =
+    isUpdateSchedule &&
+    (scheduleSelectedSources.length === 0 || scheduleSelectedClasses.length === 0)
+
+  const resetScheduleForm = () => {
+    setEditingScheduleId(null)
+    setScheduleName('Nightly update sweep')
+    setScheduleScopeType('tenant')
+    setScheduleScopeId('')
+    setScheduleActionType('update_scan')
+    setScheduleIntervalSeconds(3600)
+    setScheduleEnabled(true)
+    setScheduleRebootPolicy('defer')
+    setScheduleUseWinget(true)
+    setScheduleUseWindowsUpdate(true)
+    setScheduleUseSecurity(true)
+    setScheduleUseQuality(true)
+  }
+
+  const loadScheduleIntoForm = (row: adminApi.AutomationScheduleRecord) => {
+    const payload = row.payload_json ?? {}
+    const payloadSources = Array.isArray(payload.sources)
+      ? payload.sources.map((value) => String(value).trim().toLowerCase())
+      : []
+    const payloadClasses = Array.isArray(payload.windows_classifications)
+      ? payload.windows_classifications.map((value) => String(value).trim().toLowerCase())
+      : []
+    const payloadRebootPolicy =
+      String(payload.reboot_policy || '').trim().toLowerCase() === 'allow' ? 'allow' : 'defer'
+    setEditingScheduleId(row.id)
+    setScheduleName(row.name)
+    setScheduleScopeType((row.scope_type as UpdateScopeType) ?? 'tenant')
+    setScheduleScopeId(row.scope_id ?? '')
+    setScheduleActionType((row.action_type as ScheduleActionType) ?? 'update_scan')
+    setScheduleIntervalSeconds(row.interval_seconds)
+    setScheduleEnabled(Boolean(row.enabled))
+    setScheduleRebootPolicy(payloadRebootPolicy)
+    setScheduleUseWinget(payloadSources.length === 0 || payloadSources.includes('winget'))
+    setScheduleUseWindowsUpdate(
+      payloadSources.length === 0 || payloadSources.includes('windows_update')
+    )
+    setScheduleUseSecurity(payloadClasses.length === 0 || payloadClasses.includes('security'))
+    setScheduleUseQuality(payloadClasses.length === 0 || payloadClasses.includes('quality'))
+  }
 
   const invalidate = async () => {
     await Promise.all([
@@ -129,7 +199,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
         status: approvalStatus,
         sources: selectedSources,
         windows_classifications: selectedClasses,
-        reboot_policy: rebootPolicy,
+        reboot_policy: approvalRebootPolicy,
         approval_required: true,
         reason: approvalReason.trim() || null,
       })
@@ -160,6 +230,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
         scope_type: scheduleScopeType,
         scope_id: scheduleScopeType === 'tenant' ? null : scheduleScopeId.trim() || null,
         interval_seconds: typeof scheduleIntervalSeconds === 'number' ? scheduleIntervalSeconds : 3600,
+        enabled: scheduleEnabled,
         payload_json: isUpdateSchedule ? schedulePayloadPreview : {},
       })
     },
@@ -169,11 +240,67 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
         message: 'Automation schedule added.',
         color: 'green',
       })
+      resetScheduleForm()
       await refreshSchedules()
     },
     onError: (err) => {
       showNotification({
         title: 'Failed to create schedule',
+        message: adminApi.formatAdminError(err),
+        color: 'red',
+      })
+    },
+  })
+
+  const updateScheduleM = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !editingScheduleId) throw new Error('Schedule context is required')
+      return adminApi.updateAutomationSchedule(tenantId, editingScheduleId, {
+        name: scheduleName.trim() || 'Automation schedule',
+        interval_seconds:
+          typeof scheduleIntervalSeconds === 'number' ? scheduleIntervalSeconds : 3600,
+        enabled: scheduleEnabled,
+        payload_json: isUpdateSchedule ? schedulePayloadPreview : {},
+      })
+    },
+    onSuccess: async () => {
+      showNotification({
+        title: 'Schedule updated',
+        message: 'Automation schedule changes were saved.',
+        color: 'green',
+      })
+      resetScheduleForm()
+      await refreshSchedules()
+    },
+    onError: (err) => {
+      showNotification({
+        title: 'Failed to update schedule',
+        message: adminApi.formatAdminError(err),
+        color: 'red',
+      })
+    },
+  })
+
+  const deleteScheduleM = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !deleteScheduleTarget) throw new Error('Schedule context is required')
+      return adminApi.deleteAutomationSchedule(tenantId, deleteScheduleTarget.id)
+    },
+    onSuccess: async () => {
+      showNotification({
+        title: 'Schedule deleted',
+        message: 'Automation schedule removed.',
+        color: 'green',
+      })
+      if (deleteScheduleTarget && deleteScheduleTarget.id === editingScheduleId) {
+        resetScheduleForm()
+      }
+      setDeleteScheduleTarget(null)
+      await refreshSchedules()
+    },
+    onError: (err) => {
+      showNotification({
+        title: 'Failed to delete schedule',
         message: adminApi.formatAdminError(err),
         color: 'red',
       })
@@ -246,7 +373,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
               Reboot-sensitive
             </Text>
             <Text fw={800} size="xl">
-              {rebootPolicy === 'allow' ? 'Allow' : 'Defer'}
+              {approvalRebootPolicy === 'allow' ? 'Allow' : 'Defer'}
             </Text>
             <Text size="sm" c="dimmed">
               Current default reboot stance for update workflows.
@@ -312,31 +439,31 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
                   { value: 'defer', label: 'Defer reboot' },
                   { value: 'allow', label: 'Allow reboot' },
                 ]}
-                value={rebootPolicy}
+                value={approvalRebootPolicy}
                 onChange={(value) =>
-                  setRebootPolicy((value as RebootPolicy | null) ?? 'defer')
+                  setApprovalRebootPolicy((value as RebootPolicy | null) ?? 'defer')
                 }
                 w={180}
               />
               <Checkbox
                 label="winget"
-                checked={useWinget}
-                onChange={(event) => setUseWinget(event.currentTarget.checked)}
+                checked={approvalUseWinget}
+                onChange={(event) => setApprovalUseWinget(event.currentTarget.checked)}
               />
               <Checkbox
                 label="Windows Update"
-                checked={useWindowsUpdate}
-                onChange={(event) => setUseWindowsUpdate(event.currentTarget.checked)}
+                checked={approvalUseWindowsUpdate}
+                onChange={(event) => setApprovalUseWindowsUpdate(event.currentTarget.checked)}
               />
               <Checkbox
                 label="Security"
-                checked={useSecurity}
-                onChange={(event) => setUseSecurity(event.currentTarget.checked)}
+                checked={approvalUseSecurity}
+                onChange={(event) => setApprovalUseSecurity(event.currentTarget.checked)}
               />
               <Checkbox
                 label="Quality"
-                checked={useQuality}
-                onChange={(event) => setUseQuality(event.currentTarget.checked)}
+                checked={approvalUseQuality}
+                onChange={(event) => setApprovalUseQuality(event.currentTarget.checked)}
               />
             </Group>
 
@@ -426,6 +553,14 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
             </Text>
           </div>
 
+          {isEditingSchedule ? (
+            <Alert color="blue" title="Editing existing schedule">
+              Action and scope are fixed by the current API contract. Update the name, cadence,
+              enabled state, or update payload here. If the target action or scope needs to change,
+              delete the schedule and recreate it.
+            </Alert>
+          ) : null}
+
           <Group align="flex-end" wrap="wrap">
             <TextInput
               label="Name"
@@ -437,17 +572,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
               label="Action"
               value={scheduleActionType}
               onChange={(value) =>
-                setScheduleActionType(
-                  (
-                    value as
-                      | 'trigger_run'
-                      | 'run_library_script'
-                      | 'playbook_scan'
-                      | 'update_scan'
-                      | 'update_install'
-                      | null
-                  ) ?? 'update_scan'
-                )
+                setScheduleActionType((value as ScheduleActionType | null) ?? 'update_scan')
               }
               data={[
                 { value: 'trigger_run', label: 'Trigger run' },
@@ -456,6 +581,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
                 { value: 'update_scan', label: 'Update scan' },
                 { value: 'update_install', label: 'Update install' },
               ]}
+              disabled={isEditingSchedule}
               w={200}
             />
             <Select
@@ -469,6 +595,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
                 { value: 'device', label: 'Device' },
                 { value: 'group', label: 'Group' },
               ]}
+              disabled={isEditingSchedule}
               w={160}
             />
             <TextInput
@@ -476,7 +603,7 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
               value={scheduleScopeId}
               onChange={(event) => setScheduleScopeId(event.currentTarget.value)}
               placeholder={scheduleScopeType === 'tenant' ? 'Not required' : 'UUID'}
-              disabled={scheduleScopeType === 'tenant'}
+              disabled={scheduleScopeType === 'tenant' || isEditingSchedule}
               w={220}
             />
             <TextInput
@@ -489,35 +616,71 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
               placeholder="3600"
               w={170}
             />
-            <Button onClick={() => createScheduleM.mutate()} loading={createScheduleM.isPending}>
-              Create schedule
-            </Button>
+            <Checkbox
+              label="Schedule enabled"
+              checked={scheduleEnabled}
+              onChange={(event) => setScheduleEnabled(event.currentTarget.checked)}
+            />
+            <Group gap="xs">
+              <Button
+                onClick={() => (isEditingSchedule ? updateScheduleM.mutate() : createScheduleM.mutate())}
+                loading={createScheduleM.isPending || updateScheduleM.isPending}
+                disabled={scheduleActionDisabled}
+              >
+                {isEditingSchedule ? 'Save changes' : 'Create schedule'}
+              </Button>
+              {isEditingSchedule ? (
+                <Button variant="default" onClick={resetScheduleForm}>
+                  Cancel edit
+                </Button>
+              ) : null}
+            </Group>
           </Group>
 
           {isUpdateSchedule ? (
             <>
               <Group align="center" wrap="wrap">
+                <Select
+                  label="Reboot policy"
+                  data={[
+                    { value: 'defer', label: 'Defer reboot' },
+                    { value: 'allow', label: 'Allow reboot' },
+                  ]}
+                  value={scheduleRebootPolicy}
+                  onChange={(value) =>
+                    setScheduleRebootPolicy((value as RebootPolicy | null) ?? 'defer')
+                  }
+                  w={180}
+                />
+              </Group>
+              <Group align="center" wrap="wrap">
                 <Checkbox
                   label="winget"
-                  checked={useWinget}
-                  onChange={(event) => setUseWinget(event.currentTarget.checked)}
+                  checked={scheduleUseWinget}
+                  onChange={(event) => setScheduleUseWinget(event.currentTarget.checked)}
                 />
                 <Checkbox
                   label="Windows Update"
-                  checked={useWindowsUpdate}
-                  onChange={(event) => setUseWindowsUpdate(event.currentTarget.checked)}
+                  checked={scheduleUseWindowsUpdate}
+                  onChange={(event) => setScheduleUseWindowsUpdate(event.currentTarget.checked)}
                 />
                 <Checkbox
                   label="Security"
-                  checked={useSecurity}
-                  onChange={(event) => setUseSecurity(event.currentTarget.checked)}
+                  checked={scheduleUseSecurity}
+                  onChange={(event) => setScheduleUseSecurity(event.currentTarget.checked)}
                 />
                 <Checkbox
                   label="Quality"
-                  checked={useQuality}
-                  onChange={(event) => setUseQuality(event.currentTarget.checked)}
+                  checked={scheduleUseQuality}
+                  onChange={(event) => setScheduleUseQuality(event.currentTarget.checked)}
                 />
               </Group>
+              {scheduleActionDisabled ? (
+                <Alert color="yellow" title="Selection required">
+                  Choose at least one source and one Windows Update classification before saving an
+                  update schedule.
+                </Alert>
+              ) : null}
               <Alert color="blue" title="Update schedule payload">
                 <Code block>{JSON.stringify(schedulePayloadPreview, null, 2)}</Code>
                 {scheduleActionType === 'update_install' ? (
@@ -533,23 +696,24 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
 
           <Table withTableBorder striped highlightOnHover>
             <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Action</Table.Th>
-                <Table.Th>Scope</Table.Th>
-                <Table.Th>Interval</Table.Th>
-                <Table.Th>Enabled</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {schedules.length === 0 ? (
                 <Table.Tr>
-                  <Table.Td colSpan={5}>
-                    <Text size="sm" c="dimmed">
-                      No automation schedules configured yet.
-                    </Text>
-                  </Table.Td>
+                  <Table.Th>Name</Table.Th>
+                  <Table.Th>Action</Table.Th>
+                  <Table.Th>Scope</Table.Th>
+                  <Table.Th>Interval</Table.Th>
+                  <Table.Th>Enabled</Table.Th>
+                  <Table.Th>Actions</Table.Th>
                 </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {schedules.length === 0 ? (
+                  <Table.Tr>
+                    <Table.Td colSpan={6}>
+                      <Text size="sm" c="dimmed">
+                        No automation schedules configured yet.
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
               ) : (
                 schedules.map((row) => (
                   <Table.Tr key={row.id}>
@@ -558,6 +722,27 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
                     <Table.Td>{prettyScope(row.scope_type, row.scope_id)}</Table.Td>
                     <Table.Td>{row.interval_seconds}s</Table.Td>
                     <Table.Td>{row.enabled ? 'yes' : 'no'}</Table.Td>
+                    <Table.Td>
+                      <Group gap="xs">
+                        <Button
+                          size="xs"
+                          variant="light"
+                          onClick={() => loadScheduleIntoForm(row)}
+                          aria-label={`Edit ${row.name}`}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="red"
+                          onClick={() => setDeleteScheduleTarget(row)}
+                          aria-label={`Delete ${row.name}`}
+                        >
+                          Delete
+                        </Button>
+                      </Group>
+                    </Table.Td>
                   </Table.Tr>
                 ))
               )}
@@ -565,6 +750,21 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
           </Table>
         </Stack>
       </Paper>
+      <ConfirmDangerModal
+        opened={deleteScheduleTarget !== null}
+        title="Delete automation schedule"
+        description={
+          deleteScheduleTarget
+            ? `Type ${deleteScheduleTarget.name} to remove this recurring automation schedule.`
+            : undefined
+        }
+        confirmValue={deleteScheduleTarget?.name ?? ''}
+        confirmLabel="Schedule name"
+        confirmButtonLabel="Delete schedule"
+        loading={deleteScheduleM.isPending}
+        onClose={() => setDeleteScheduleTarget(null)}
+        onConfirm={() => deleteScheduleM.mutate()}
+      />
     </Stack>
   )
 }

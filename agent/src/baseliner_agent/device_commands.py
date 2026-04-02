@@ -34,7 +34,8 @@ _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 _AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
 _COMMAND_COMPLETION_RETRY_LIMIT = 20
 _UPDATE_ERROR_TAIL_CHARS = 600
-_DEPLOYMENT_LOG_TAIL_CHARS = 4000
+_AGENT_UPDATE_STDOUT_BYTES = 4 * 1024
+_AGENT_UPDATE_STDERR_BYTES = 16 * 1024
 ProgressFn = Callable[[str, str, str, dict[str, Any] | None], None]
 
 
@@ -126,48 +127,82 @@ def _truncate_utf8(text: str, limit_bytes: int = _MAX_TEXT_BYTES) -> str:
     return b[:limit_bytes].decode("utf-8", errors="ignore")
 
 
-def _read_text_tail(path: Path, *, max_chars: int = _DEPLOYMENT_LOG_TAIL_CHARS) -> str:
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except Exception:
-        return ""
-    if len(text) <= max_chars:
-        return text
-    return text[-max_chars:]
+def _truncate_utf8_keep_head_and_tail(text: str, limit_bytes: int) -> tuple[str, bool]:
+    raw = str(text or "")
+    encoded = raw.encode("utf-8", errors="replace")
+    if len(encoded) <= limit_bytes:
+        return raw, False
+
+    marker = "\n...[truncated; showing beginning and end]...\n"
+    marker_bytes = marker.encode("utf-8")
+    if limit_bytes <= len(marker_bytes):
+        return _truncate_utf8(raw, limit_bytes=limit_bytes), True
+
+    budget = limit_bytes - len(marker_bytes)
+    head_bytes = budget // 2
+    tail_bytes = budget - head_bytes
+    head = encoded[:head_bytes].decode("utf-8", errors="ignore").rstrip()
+    tail = encoded[-tail_bytes:].decode("utf-8", errors="ignore").lstrip()
+    return f"{head}{marker}{tail}", True
 
 
-def _collect_recent_deployment_logs(
+def _extract_transcript_path(text: str, label: str) -> str | None:
+    raw = str(text or "")
+    if not raw:
+        return None
+    needle = f"{label}: "
+    idx = raw.find(needle)
+    if idx < 0:
+        return None
+    start = idx + len(needle)
+    end = raw.find(".log", start)
+    if end < 0:
+        return None
+    return raw[start : end + 4].strip()
+
+
+def _build_agent_update_output(
     *,
-    log_dir: Path,
-    since_epoch: float,
-    update_transcript_path: Path | None,
-) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "update_transcript_path": str(update_transcript_path) if update_transcript_path else None,
-        "update_transcript_tail": "",
-        "installer_log_path": None,
-        "installer_log_tail": "",
+    version: str,
+    download_url: str,
+    installer_kind: str,
+    install_args: list[str],
+    bytes_downloaded: int,
+    sha256_actual: str,
+    install: dict[str, Any],
+    cached_path: str,
+) -> str:
+    stdout_raw = str(install.get("stdout") or "")
+    stderr_raw = str(install.get("stderr") or "")
+    stdout_text, stdout_truncated = _truncate_utf8_keep_head_and_tail(
+        stdout_raw,
+        limit_bytes=_AGENT_UPDATE_STDOUT_BYTES,
+    )
+    stderr_text, stderr_truncated = _truncate_utf8_keep_head_and_tail(
+        stderr_raw,
+        limit_bytes=_AGENT_UPDATE_STDERR_BYTES,
+    )
+    payload = {
+        "version": version,
+        "download_url": download_url,
+        "installer_kind": installer_kind,
+        "install_args": install_args,
+        "bytes_downloaded": bytes_downloaded,
+        "sha256": sha256_actual,
+        "exit_code": install.get("exit_code"),
+        "stdout": stdout_text,
+        "stdout_truncated": stdout_truncated,
+        "stdout_tail": _tail_text(stdout_raw, max_chars=2000),
+        "stderr": stderr_text,
+        "stderr_truncated": stderr_truncated,
+        "stderr_tail": _tail_text(stderr_raw, max_chars=4000),
+        "engine": install.get("engine"),
+        "reboot_required": bool(install.get("reboot_required")),
+        "cached_path": cached_path,
+        "update_transcript_path": _extract_transcript_path(stderr_raw, "Update transcript"),
+        "installer_transcript_path": _extract_transcript_path(stderr_raw, "Installer transcript"),
     }
-
-    if update_transcript_path and update_transcript_path.exists():
-        result["update_transcript_tail"] = _read_text_tail(update_transcript_path)
-
-    if not log_dir.exists() or not log_dir.is_dir():
-        return result
-
-    installer_logs = [
-        p
-        for p in log_dir.glob("installer-*.log")
-        if p.is_file() and p.stat().st_mtime >= max(0.0, since_epoch - 5.0)
-    ]
-    if not installer_logs:
-        return result
-
-    installer_logs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    installer_path = installer_logs[0]
-    result["installer_log_path"] = str(installer_path)
-    result["installer_log_tail"] = _read_text_tail(installer_path)
-    return result
+    return json.dumps(payload, sort_keys=True)
 
 
 def _collect_diagnostics(state: AgentState) -> dict[str, Any]:
@@ -1533,21 +1568,9 @@ def process_device_commands_once(
 
             state_path = Path(state_dir)
             update_dir = state_path / "updates"
-            log_dir = state_path / "logs"
             update_dir.mkdir(parents=True, exist_ok=True)
-            log_dir.mkdir(parents=True, exist_ok=True)
             ext = os.path.splitext(parsed.path or "")[1] or ".bin"
             target_path = update_dir / f"agent-update-{version}-{cmd_id}{ext}"
-            update_transcript_path = log_dir / f"update-command-{cmd_id}.log"
-            effective_install_args = list(install_args)
-            if installer_kind == "powershell_installer":
-                has_transcript_arg = any(
-                    str(arg).strip().lower() == "-transcriptpath" for arg in effective_install_args
-                )
-                if not has_transcript_arg:
-                    effective_install_args.extend(
-                        ["-TranscriptPath", str(update_transcript_path)]
-                    )
 
             report_progress(
                 "execute",
@@ -1566,17 +1589,11 @@ def process_device_commands_once(
                 "Launching update installer.",
                 {"installer_kind": installer_kind, "bytes_downloaded": bytes_downloaded},
             )
-            install_started_epoch = datetime.now().timestamp()
             install = _run_agent_update_installer(
                 installer_path=target_path,
                 installer_kind=installer_kind,
-                install_args=effective_install_args,
+                install_args=install_args,
                 timeout_s=timeout_seconds,
-            )
-            deployment_logs = _collect_recent_deployment_logs(
-                log_dir=log_dir,
-                since_epoch=install_started_epoch,
-                update_transcript_path=update_transcript_path,
             )
             report_progress(
                 "collect",
@@ -1588,23 +1605,15 @@ def process_device_commands_once(
                 },
             )
             status = "succeeded" if bool(install.get("succeeded")) else "failed"
-            output = json.dumps(
-                {
-                    "version": version,
-                    "download_url": download_url,
-                    "installer_kind": installer_kind,
-                    "install_args": effective_install_args,
-                    "bytes_downloaded": bytes_downloaded,
-                    "sha256": sha256_actual,
-                    "exit_code": install.get("exit_code"),
-                    "stdout": install.get("stdout"),
-                    "stderr": install.get("stderr"),
-                    "engine": install.get("engine"),
-                    "reboot_required": bool(install.get("reboot_required")),
-                    "cached_path": str(target_path),
-                    "deployment_logs": deployment_logs,
-                },
-                sort_keys=True,
+            output = _build_agent_update_output(
+                version=version,
+                download_url=download_url,
+                installer_kind=installer_kind,
+                install_args=install_args,
+                bytes_downloaded=bytes_downloaded,
+                sha256_actual=sha256_actual,
+                install=install,
+                cached_path=str(target_path),
             )
             if status == "failed" and not error:
                 error = f"agent_update exit_code={install.get('exit_code')}"

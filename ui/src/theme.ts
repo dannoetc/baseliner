@@ -92,6 +92,18 @@ export const theme = createTheme({
       '#844415',
       '#5C2C06',
     ],
+    neon: [
+      '#F9FFEB',
+      '#F1FFC2',
+      '#E8FF99',
+      '#DFFF70',
+      '#D7FF47',
+      '#CCFF00', // Neon Signal Green ( Melissa's Spec )
+      '#B8E600',
+      '#A3CC00',
+      '#8FB200',
+      '#7A9900',
+    ],
     dark: [
       '#E8EEE9',
       '#D8E0DA',
