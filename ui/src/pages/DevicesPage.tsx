@@ -431,7 +431,7 @@ export default function DevicesPage() {
       <Stack gap="lg">
         <Card radius="lg" p="md" className={`${classes.glassCard} ${classes.auraBox} ${classes.headerAura}`}>
           <Group justify="space-between" align="flex-end" wrap="nowrap">
-            <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px', color: 'white' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="olive.5" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
+            <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px', color: 'var(--mantine-color-gray-9)' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="olive.7" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
             <Group gap="sm">
               <Button leftSection={<IconPlus size={16} />} variant="outline" color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
               <Button leftSection={<IconUsers size={16} />} variant="filled" color="olive" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
@@ -442,7 +442,7 @@ export default function DevicesPage() {
             <Select data={deviceGroupOptions} value={deviceGroupId} onChange={(v) => setDeviceGroupId(v || 'all')} variant="filled" className={classes.tacticalSelect} />
             <Select data={[{ value: 'all', label: 'All Status' }, { value: 'active', label: 'Active' }, { value: 'deleted', label: 'Deleted' }]} value={statusFilter} onChange={(v) => setStatusFilter(v || 'all')} variant="filled" className={classes.tacticalSelect} />
             <Select data={[{ value: 'last_seen_desc', label: 'Last seen (newest)' }, { value: 'last_seen_asc', label: 'Last seen (oldest)' }, { value: 'hostname_asc', label: 'Hostname (A–Z)' }]} value={sortKey} onChange={(v) => setSortKey(v || 'last_seen_desc')} variant="filled" className={classes.tacticalSelect} />
-            <SegmentedControl value={quickView} onChange={(v) => setQuickView(v as QuickView)} data={["all", "needs-attention", "offline"].map(v => ({ label: v.replace('-', ' ').toUpperCase(), value: v }))} size="xs" styles={{ root: { background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(173, 190, 131, 0.2)' }, label: { color: 'var(--mantine-color-gray-4)', fontWeight: 800 } }} />
+            <SegmentedControl value={quickView} onChange={(v) => setQuickView(v as QuickView)} data={["all", "needs-attention", "offline"].map(v => ({ label: v.replace('-', ' ').toUpperCase(), value: v }))} size="xs" />
           </SimpleGrid>
         </Card>
 
@@ -468,11 +468,11 @@ export default function DevicesPage() {
                 return (
                   <Table.Tr key={device.id} className={`${classes.diagnosticStrip} ${isActive ? classes.diagnosticStripActive : ''}`} onClick={() => openInspector(device.id)}>
                     <Table.Td onClick={(e) => e.stopPropagation()}><Checkbox checked={isSelected} onChange={(e) => { const on = e.currentTarget.checked; setSelectedIds(prev => on ? [...prev, device.id] : prev.filter(id => id !== device.id)) }} /></Table.Td>
-                    <Table.Td><Stack gap={0}><Text className={classes.hostnameLink}>{device.hostname || 'UNNAMED_HOST'}</Text><Text fz={10} c="gray.6" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
-                    <Table.Td><Group gap="xs"><IconDeviceDesktop size={14} color="var(--mantine-color-gray-5)" /><Text fz="xs" fw={600} c="gray.3">{device.os} {device.arch}</Text></Group></Table.Td>
+                    <Table.Td><Stack gap={0}><Text className={classes.hostnameLink}>{device.hostname || 'UNNAMED_HOST'}</Text><Text fz={10} c="dimmed" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
+                    <Table.Td><Group gap="xs"><IconDeviceDesktop size={14} color="gray" /><Text fz="xs" fw={600} c="gray.8">{device.os} {device.arch}</Text></Group></Table.Td>
                     <Table.Td><Group gap="sm"><MicroGauge value={score} color={score < 100 ? 'orange' : 'olive'} /><Text fz="xs" fw={800}>{score}%</Text></Group></Table.Td>
-                    <Table.Td><Group gap="xs"><NeonStatusDot online={online} /><Text fz={10} fw={800} tt="uppercase" c={online ? "olive.4" : "gray.5"}>{online ? "Online" : "Offline"}</Text></Group></Table.Td>
-                    <Table.Td><Text fz="xs" fw={600} c="gray.4">{new Date(device.last_seen_at || '').toLocaleTimeString()}</Text></Table.Td>
+                    <Table.Td><Group gap="xs"><NeonStatusDot online={online} /><Text fz={10} fw={800} tt="uppercase" c={online ? "olive.7" : "gray.6"}>{online ? "Online" : "Offline"}</Text></Group></Table.Td>
+                    <Table.Td><Text fz="xs" fw={600} c="gray.7">{new Date(device.last_seen_at || '').toLocaleTimeString()}</Text></Table.Td>
                   </Table.Tr>
                 );
               })}
