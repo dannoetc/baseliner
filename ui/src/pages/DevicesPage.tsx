@@ -47,7 +47,6 @@ import {
   IconCpu,
   IconChevronDown,
   IconUsers,
-  IconFolderPlus,
 } from "@tabler/icons-react";
 import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -64,7 +63,6 @@ import {
 import { notifications } from "@mantine/notifications";
 import RunLibraryScriptModal from "../components/library/RunLibraryScriptModal";
 import QueryStateCard from "../components/states/QueryStateCard";
-import DynamicGroupEditor from "../components/dynamicGroups/DynamicGroupEditor";
 import DynamicGroupList from "../components/dynamicGroups/DynamicGroupList";
 import {
   complianceSignalMeta,
@@ -300,7 +298,6 @@ export default function DevicesPage() {
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false);
   const [moveGroupOpen, setMoveGroupOpen] = useState(false);
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
-  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
   const [runScriptOpen, setRunScriptOpen] = useState(false);
   const [agentUpgradeOpen, setAgentUpgradeOpen] = useState(false);
@@ -437,8 +434,7 @@ export default function DevicesPage() {
             <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
             <Group gap="sm">
               <Button leftSection={<IconPlus size={16} />} color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
-              <Button leftSection={<IconFolderPlus size={16} />} color="olive" variant="light" onClick={() => setCreateGroupOpen(true)}>Create Group</Button>
-              <Button leftSection={<IconUsers size={16} />} color="neon" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
+              <Button leftSection={<IconUsers size={16} />} color="olive" variant="light" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
             </Group>
           </Group>
           <SimpleGrid cols={{ base: 1, sm: 2, md: 5 }} spacing="md" mt="xl">
@@ -530,14 +526,6 @@ export default function DevicesPage() {
       <Modal opened={addDeviceOpen} onClose={() => setAddDeviceOpen(false)} title="Add device" size="xl" centered><Tabs defaultValue="bundle" variant="outline"><Tabs.List grow><Tabs.Tab value="bundle">Installer bundle</Tabs.Tab><Tabs.Tab value="token">Enrollment token</Tabs.Tab></Tabs.List><Tabs.Panel value="bundle" pt="md"><SimpleGrid cols={{ base: 1, md: 2 }} spacing="md"><Stack><Card withBorder radius="md" p="md"><Stack gap="md"><Text fw={700} size="sm">Bundle profile</Text><SegmentedControl fullWidth value={bundleTokenKind} onChange={(v) => setBundleTokenKind(v as any)} data={[{ value: "single", label: "Single" }, { value: "bulk", label: "Bulk" }]} />{bundleTokenKind === "bulk" && <NumberInput label="Max enrollments" min={1} value={bundleMaxUses} onChange={(v) => setBundleMaxUses(typeof v === 'number' ? v : '')} />}<Divider /><Text fw={600} size="xs">Identity strategy</Text><SegmentedControl value={bundleIdentityMode} onChange={(v) => setBundleIdentityMode(v as any)} data={[{ value: "hostname", label: "Hostname" }, { value: "explicit", label: "Explicit" }]} size="xs" />{bundleIdentityMode === "explicit" && <TextInput label="Device key override" placeholder="dbcheck-node-1" value={bundleDeviceKey} onChange={(e) => setBundleDeviceKey(e.currentTarget.value)} />}<Button fullWidth color="olive" leftSection={<IconRocket size={15} />} onClick={handleDownloadBundle}>Download bundle</Button></Stack></Card></Stack><Stack><Alert color="blue" title="About bundles">Bundles contain the agent, installer scripts, and tenant config. Single mode is one-use; Bulk mode uses token + secret.</Alert></Stack></SimpleGrid></Tabs.Panel><Tabs.Panel value="token" pt="md"><SimpleGrid cols={{ base: 1, md: 2 }} spacing="md"><Stack><Card withBorder radius="md" p="md"><Stack gap="md"><Text fw={700} size="sm">Create token</Text><Select label="Type" data={[{ value: "single", label: "Single use" }, { value: "bulk", label: "Bulk" }]} value={tokenKind} onChange={(v) => setTokenKind(v as any)} />{tokenKind === "bulk" && <NumberInput label="Max uses" min={1} value={tokenMaxUses} onChange={(v) => setTokenMaxUses(typeof v === 'number' ? v : '')} />}<Select label="Group" data={deviceGroupOptions.filter(o => o.value !== "all")} value={tokenGroupId} onChange={setTokenGroupId} clearable /><TextInput label="Note" value={tokenNote} onChange={(e) => setTokenNote(e.currentTarget.value)} /><Button color="olive" onClick={handleCreateEnrollToken}>Create token</Button></Stack></Card></Stack><Stack>{createdToken ? <Alert color="olive" title="New token"><Text size="xs" ff="monospace">Token: {createdToken.token}</Text></Alert> : <Text size="sm" c="dimmed">Generated token will appear here.</Text>}</Stack></SimpleGrid></Tabs.Panel></Tabs></Modal>
       <Modal opened={agentUpgradeOpen} onClose={() => setAgentUpgradeOpen(false)} title="Upgrade Agent" size="xl" centered><Stack gap="md"><Tabs value={agentUpgradeTab} onChange={(v) => setAgentUpgradeTab(v as any)}><Tabs.List grow><Tabs.Tab value="existing">Existing release</Tabs.Tab><Tabs.Tab value="quick-release">Quick add</Tabs.Tab></Tabs.List><Tabs.Panel value="existing" pt="md"><Select label="Release catalog" data={agentReleaseItems.map(r => ({ value: r.id, label: `${r.version} • ${r.channel}` }))} value={selectedReleaseId} onChange={setSelectedReleaseId} searchable /></Tabs.Panel><Tabs.Panel value="quick-release" pt="md"><Stack gap="xs"><TextInput label="Version" value={newReleaseVersion} onChange={(e) => setNewReleaseVersion(e.currentTarget.value)} /><TextInput label="URL" value={newReleaseUrl} onChange={(e) => setNewReleaseUrl(e.currentTarget.value)} /><TextInput label="SHA256" value={newReleaseSha} onChange={(e) => setNewReleaseSha(e.currentTarget.value)} /><Button size="xs" onClick={handleCreateRelease}>Register Release</Button></Stack></Tabs.Panel></Tabs><Group justify="flex-end"><Button variant="default" onClick={() => setAgentUpgradeOpen(false)}>Cancel</Button><Button color="olive" onClick={handleLaunchAgentUpgrade} disabled={!selectedReleaseId}>Start rollout</Button></Group></Stack></Modal>
 
-      <DynamicGroupEditor
-        opened={createGroupOpen}
-        onClose={() => setCreateGroupOpen(false)}
-        onSaved={async () => {
-          setCreateGroupOpen(false);
-          await qc.invalidateQueries({ queryKey: ["device-groups", tenantId] });
-        }}
-      />
       <Modal
         opened={manageGroupsOpen}
         onClose={() => {
