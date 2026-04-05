@@ -1,7 +1,13 @@
 .devicesRoot {
     position: relative;
     padding-bottom: 140px;
-    background-color: var(--mantine-color-gray-0);
+    min-height: 100vh;
+    background: linear-gradient(
+        90deg, 
+        var(--mantine-color-gray-1) 0%, 
+        var(--mantine-color-gray-3) 40%, 
+        var(--mantine-color-dark-9) 100%
+    );
 }
 
 .grain {
