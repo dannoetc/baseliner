@@ -4275,6 +4275,98 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260408-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-08 18:55 UTC`
+- Last updated: `2026-04-08 19:15 UTC`
+- Reported by: `local updater smoke after bundle fast path`
+- Owner: `codex`
+- Area: `agent updater execution flow`
+- Environment: `local Windows updater run`, `Update-BaselinerAgent.ps1`
+
+#### Symptoms
+- Even after the bundle fast path was added, the updater still continued into the old per-file download loop.
+- Once it reached the installer, the updater terminated with `ScriptHalted` instead of returning the installer exit code cleanly.
+
+#### Reproduction
+1. Run `Update-BaselinerAgent.ps1` against a feed containing `baseliner-agent-bundle.zip`.
+2. Observe the updater log `[OK] Bundled payload extracted`.
+3. Observe that it still downloads manifest entries one by one.
+4. Observe termination with `ScriptHalted` when `Install-BaselinerAgent.ps1` is invoked.
+
+#### Evidence
+- Transcript `update-20260408-125109.log` showed:
+  - bundle download and extraction succeeded
+  - per-file `_internal/*` downloads still ran afterward
+  - termination occurred immediately after `[INFO] Invoking installer`
+- `Update-BaselinerAgent.ps1` invoked the installer with `& $installer @installerArgs`.
+- `Install-BaselinerAgent.ps1` uses `exit`, which terminates the hosting PowerShell session when invoked in-process.
+
+#### Impact
+- The fast path still paid the slow-path cost.
+- The updater could not report installer status correctly because the parent updater session was being torn down.
+
+#### Root Cause
+- The bundle extraction path did not set a guard to skip the later manifest download loop.
+- The updater executed `Install-BaselinerAgent.ps1` inside the same PowerShell process instead of launching it in a child PowerShell host.
+
+#### Resolution
+- Added `usedBundlePayload` flow control so a successful bundle extraction bypasses the per-file download loop.
+- Added `Invoke-InstallerScript` and `Get-PowerShellHostPath` so the updater runs the installer in a separate PowerShell process and captures its exit code cleanly.
+
+#### Verification
+- Local updater smoke against `http://127.0.0.1:8765/latest` reached the bundle path and exposed both failures.
+- Source assertions now cover the bundle fast path and child PowerShell installer invocation.
+
+### BUG-20260408-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-08 18:40 UTC`
+- Last updated: `2026-04-08 19:05 UTC`
+- Reported by: `live deferred update failures`
+- Owner: `codex`
+- Area: `agent updater feed payload`
+- Environment: `tenant device update command`, feed path `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`
+
+#### Symptoms
+- Agent upgrades launched from the server frequently failed with generic output such as `script interrupted`.
+- Local updater transcripts showed the update script spending most of its runtime downloading individual payload files.
+
+#### Reproduction
+1. Trigger an `agent_update` or run `Update-BaselinerAgent.ps1` against `https://feed.baseliner.online/agent/latest`.
+2. Observe the updater downloading hundreds of individual payload components from `manifest.txt`.
+3. Wait for the command runner to terminate the still-running script.
+
+#### Evidence
+- The published feed payload manifest contained `998` entries.
+- A live updater run on `2026-04-08` spent more than two minutes still downloading `_internal/*` files one by one.
+- The updater script only supported:
+  - per-file local copy from `-LocalPayloadDir`, or
+  - per-file remote download from `manifest.txt`
+- The feed publish script did not publish any single-file bundle artifact that the updater could fetch in one request.
+
+#### Impact
+- Updates were unnecessarily slow and fragile.
+- Device-side command runners could interrupt the updater before it ever reached `Install-BaselinerAgent.ps1`.
+- Operators saw generic upgrade failures even though the feed itself was reachable.
+
+#### Root Cause
+- `Update-BaselinerAgent.ps1` downloaded the full payload through one HTTP request per manifest entry.
+- `prepare-agent-release.sh` published only exploded payload trees, so the updater had no faster bundle artifact to use.
+
+#### Resolution
+- Updated `scripts/agent/Update-BaselinerAgent.ps1` to prefer a published `baseliner-agent-bundle.zip` with optional `.sha256` verification, then fall back to the existing manifest-based path only if the bundle is unavailable.
+- Updated `scripts/agent/prepare-agent-release.sh` to publish `baseliner-agent-bundle.zip` and `baseliner-agent-bundle.zip.sha256` into both `agent/latest` and versioned release directories.
+- Added regression assertions covering the new bundle path in `agent/tests/test_packaging_scripts.py`.
+
+#### Verification
+- Retrieved the live updater script from the public feed and confirmed the old per-file path was active before the fix.
+- Reproduced the slow updater behavior locally against `https://feed.baseliner.online/agent/latest`.
+- Verified the updated scripts now publish and consume a bundle zip artifact instead of requiring nearly a thousand per-file HTTP downloads.
+
 ### BUG-20260407-001
 
 - Status: `resolved`

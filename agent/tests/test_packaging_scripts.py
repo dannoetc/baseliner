@@ -67,6 +67,11 @@ def test_update_script_supports_local_payload_hashes_and_transcript() -> None:
     text = UPDATE_SCRIPT.read_text(encoding="utf-8")
 
     assert "LocalPayloadDir" in text
+    assert "baseliner-agent-bundle.zip" in text
+    assert "Try-Expand-RemoteBundlePayload" in text
+    assert "Expand-Archive" in text
+    assert "Get-PowerShellHostPath" in text
+    assert "Invoke-InstallerScript" in text
     assert "manifest.sha256" in text
     assert "Assert-ManifestHashes" in text
     assert '$_ -notin @("manifest.txt", "manifest.sha256")' in text
@@ -84,6 +89,9 @@ def test_prepare_release_script_generates_hash_manifest() -> None:
     assert 'hash_manifest_path="${payload_dir}/manifest.sha256"' in text
     assert '! -name "manifest.sha256"' in text
     assert 'sha256sum "${rel}"' in text
+    assert 'create_bundle_zip "${versioned_dir}" "${versioned_dir}/baseliner-agent-bundle.zip"' in text
+    assert 'create_bundle_zip "${latest_stage_dir}" "${latest_stage_dir}/baseliner-agent-bundle.zip"' in text
+    assert 'latest_bundle_url="${latest_payload_base_url}/baseliner-agent-bundle.zip"' in text
     assert 'cp -f "${repair_path}" "${versioned_dir}/Repair-BaselinerAgent.ps1"' in text
     assert 'cp -f "${repair_path}" "${latest_stage_dir}/Repair-BaselinerAgent.ps1"' in text
 
