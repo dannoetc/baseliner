@@ -433,7 +433,7 @@ export default function DevicesPage() {
           <Group justify="space-between" align="flex-end" wrap="nowrap">
             <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px', color: 'var(--mantine-color-gray-9)' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="olive.7" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
             <Group gap="sm">
-              <Button leftSection={<IconPlus size={16} />} variant="outline" color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
+              <Button leftSection={<IconPlus size={16} />} variant="filled" color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
               <Button leftSection={<IconUsers size={16} />} variant="outline" color="olive" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
             </Group>
           </Group>
