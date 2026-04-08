@@ -150,7 +150,7 @@ Stop-Service -Name BaselinerAgent
 **Tray companion (opt-in)**
 
 - Tray mode is a separate interactive process and does not run inside the Windows service session.
-- Preferred build target is now a Windows-native `.NET 8` desktop client published as `baseliner-tray.exe`. If no `.NET` SDK is available on the build host, packaging falls back to the legacy Python tray build.
+- Preferred build target is now a Windows-native Rust tray client published as `baseliner-tray.exe`. If no Rust toolchain is available on the build host, packaging falls back to the older `.NET 8` desktop client, then to the legacy Python tray build.
 - Installer-managed deployments register all-users startup for `baseliner-tray.exe` via `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\BaselinerAgentTray`.
 - Tray enforces a single-instance mutex per user session to avoid duplicate icons.
 - Tray mode is broker-first: it fetches data from the service UI broker and only falls back to local snapshot reads if broker access fails.
@@ -169,7 +169,7 @@ Note: the service runs as `LocalSystem` by default; DPAPI-encrypted device token
 **Packaging / pywin32 notes**
 
 - Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for service/eventlog modules and named-pipe broker modules (`win32pipe`, `win32file`, `win32security`, `win32api`) to ensure the frozen bundle contains the required pywin32 bits.
-- Building the native tray companion requires a `.NET 8 SDK`. `Build-Agent.ps1` will publish the native client when an SDK is present and fall back to the legacy Python tray build otherwise.
+- Building the preferred native tray companion requires a Rust toolchain with `cargo`. `Build-Agent.ps1` will build the Rust client when available, fall back to the older `.NET 8` client when an SDK is present, and only then fall back to the legacy Python tray build.
 - On the build host install `pywin32` in the build environment (e.g., `pip install pywin32`) before running the `Build-Agent.ps1` packaging script.
 - Use `agent/scripts/smoke-agent-lifecycle.ps1` for a local pilot-style install -> broker -> support-bundle -> uninstall verification pass.
 

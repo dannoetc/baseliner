@@ -4275,6 +4275,225 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260407-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-07 20:57 UTC`
+- Last updated: `2026-04-07 21:10 UTC`
+- Reported by: `local installed tray interaction smoke`
+- Owner: `codex`
+- Area: `agent desktop tray interaction`
+- Environment: `local Windows install`, `C:\Program Files\Baseliner\baseliner-tray.exe`
+
+#### Symptoms
+- The tray icon appeared, but neither right-click nor double-click did anything.
+- Launching the tray also created a visible console window even though the app is a background tray utility.
+
+#### Reproduction
+1. Launch `C:\Program Files\Baseliner\baseliner-tray.exe`.
+2. Confirm the tray icon appears.
+3. Double-click the icon or right-click it.
+4. Observe that no status window or context menu appears.
+
+#### Evidence
+- The broker path was healthy:
+  - `baseliner-agent.exe ui-broker --method Ping` returned `ok: true`
+  - `baseliner-agent.exe tray-status` returned a healthy snapshot
+- `agent/desktop/baseliner-tray/src/main.rs` registered the tray icon with `NOTIFYICON_VERSION_4`.
+- The callback handler matched directly on `lparam.0 as u32`:
+  - `WM_LBUTTONDBLCLK => show_status_window(hwnd)`
+  - `WM_RBUTTONUP => show_context_menu(hwnd)`
+- Under `NOTIFYICON_VERSION_4`, Explorer encodes the callback notification in the low-order word of `lParam`, so the direct full-value comparison does not match interactive events reliably.
+- The tray entrypoint also lacked `#![windows_subsystem = "windows"]`, which caused Windows to allocate a console for the process.
+
+#### Impact
+- The installed Rust tray looked alive but was not usable.
+- Operators could not open the local status window or tray menu from the icon.
+- The packaged desktop companion behaved like a debug console app instead of a production tray utility.
+
+#### Root Cause
+- The tray icon callback handler used the wrong message decoding model for `NOTIFYICON_VERSION_4`.
+- The Rust crate was built as a console subsystem application instead of a GUI subsystem application.
+
+#### Resolution
+- Updated `agent/desktop/baseliner-tray/src/main.rs` to:
+  - build as a Windows GUI subsystem app with `#![windows_subsystem = "windows"]`
+  - decode tray notifications from the low-order word of `lParam`
+  - handle `WM_CONTEXTMENU` as well as `WM_RBUTTONUP` for the tray context menu path
+- Added a unit test proving the low-word notification decoding behavior.
+- Rebuilt the Rust tray release artifact.
+
+#### Verification
+- `cargo test --manifest-path agent\desktop\baseliner-tray\Cargo.toml`
+- `cargo build --release --manifest-path agent\desktop\baseliner-tray\Cargo.toml`
+- Local runtime checks before the fix:
+  - tray process stayed alive
+  - broker requests succeeded
+  - icon clicks still did nothing
+
+### BUG-20260407-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-07 21:11 UTC`
+- Last updated: `2026-04-07 21:28 UTC`
+- Reported by: `operator UI review`
+- Owner: `codex`
+- Area: `agent desktop tray status window`
+- Environment: `local Windows tray status window`, Rust tray build `0.19.2`
+
+#### Symptoms
+- The status window showed useful data collapsed into awkward one-line blobs instead of readable multiline fields.
+- The `Raw Snapshot` pane rendered with poor readability.
+- The status window title bar showed the default window icon instead of a Baseliner icon.
+
+#### Reproduction
+1. Launch the Rust tray build.
+2. Open the status window from the tray icon.
+3. Inspect the `Status`, `Issues`, and `Raw Snapshot` panes.
+4. Observe collapsed line formatting and the missing app icon in the title bar.
+
+#### Evidence
+- `agent/desktop/baseliner-tray/src/snapshot.rs` built multiline text with `writeln!`, which emitted `\n` only.
+- Standard Win32 `EDIT` controls expect `\r\n` for correct multiline rendering.
+- `agent/desktop/baseliner-tray/src/window.rs` created the status window without setting a window icon.
+- The raw JSON pane used the default UI font instead of a monospace font, which reduced readability for structured data.
+
+#### Impact
+- The status window looked unfinished even when the underlying tray logic was working.
+- Operators had to visually parse dense unformatted text to understand agent state.
+- The window missed clear Baseliner branding cues.
+
+#### Root Cause
+- The tray status text and pretty JSON were not normalized for Win32 multiline edit controls.
+- The status window creation path did not pass any icon handle into the top-level window.
+- The raw JSON pane used the same proportional font as the summary fields.
+
+#### Resolution
+- Updated `agent/desktop/baseliner-tray/src/snapshot.rs` to:
+  - normalize multiline text to `\r\n`
+  - expose more useful normalized status fields before the raw JSON
+  - add a regression test for multiline formatting
+- Updated `agent/desktop/baseliner-tray/src/window.rs` to:
+  - set the window icon via `WM_SETICON`
+  - use a monospace font for the raw JSON pane
+- Updated `agent/desktop/baseliner-tray/src/main.rs` to pass the tray icon into the status window creation path.
+
+#### Verification
+- `cargo test --manifest-path agent\desktop\baseliner-tray\Cargo.toml`
+- `cargo build --release --manifest-path agent\desktop\baseliner-tray\Cargo.toml`
+
+### BUG-20260406-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-06 16:35 UTC`
+- Last updated: `2026-04-06 16:55 UTC`
+- Reported by: `local installed tray smoke`
+- Owner: `codex`
+- Area: `agent desktop tray packaging`
+- Environment: `local Windows install`, `C:\Program Files\Baseliner\baseliner-tray.exe`
+
+#### Symptoms
+- Launching the installed Rust tray binary failed immediately with the Windows side-by-side loader error:
+  - `The application has failed to start because its side-by-side configuration is incorrect.`
+- The tray could not start from `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\BaselinerAgentTray` or when launched manually.
+
+#### Reproduction
+1. Build and install the current agent package containing the Rust tray binary.
+2. Launch `C:\Program Files\Baseliner\baseliner-tray.exe`.
+3. Observe the side-by-side configuration dialog.
+4. Check the Windows Application log for `SideBySide` event `59`.
+
+#### Evidence
+- Local launch reproduced the exact Windows loader failure for `C:\Program Files\Baseliner\baseliner-tray.exe`.
+- Application log entries at `2026-04-06 10:35:59` local time reported:
+  - `Activation context generation failed for "C:\Program Files\Baseliner\baseliner-tray.exe".`
+  - `Error in manifest or policy file ... on line 1. Invalid Xml syntax.`
+- `agent/desktop/baseliner-tray/manifest.xml` contained:
+  - a self-closing `<requestedExecutionLevel .../>`
+  - followed by an extra closing `</requestedExecutionLevel>` tag
+
+#### Impact
+- The preferred native tray build shipped unusable on Windows.
+- Machine-wide tray startup registration pointed at a binary that could never initialize.
+- The agent bundle and feed payload prepared from this build line contained a broken desktop companion.
+
+#### Root Cause
+- The Rust tray EXE embedded an invalid Windows manifest because the checked-in `manifest.xml` had a mismatched closing tag inside `requestedPrivileges`.
+- Windows rejected the malformed activation context before process startup, so the failure surfaced as a side-by-side loader error instead of an application exception.
+
+#### Resolution
+- Fixed `agent/desktop/baseliner-tray/manifest.xml` so `requestedExecutionLevel` is emitted as a single self-closing element within `requestedPrivileges`.
+- Added regression coverage in `agent/tests/test_packaging_scripts.py` to parse the Rust tray manifest as XML so malformed manifest edits fail in test runs.
+- Rebuilt the agent bundle and refreshed staged feed payload artifacts after the manifest fix.
+
+#### Verification
+- `python -m pytest -q agent/tests/test_packaging_scripts.py`
+- `pwsh -File .\agent\packaging\Build-Agent.ps1 -Python python -Bundle`
+- Local diagnostics:
+  - `Get-WinEvent -LogName Application ...` previously showed `SideBySide` event `59` with `Invalid Xml syntax`
+  - root cause confirmed directly from `agent/desktop/baseliner-tray/manifest.xml`
+
+### BUG-20260402-011
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-02 22:50 UTC`
+- Last updated: `2026-04-03 00:24 UTC`
+- Reported by: `local tray rewrite handoff review`
+- Owner: `codex`
+- Area: `agent desktop tray build / startup wiring`
+- Environment: `local Windows dev checkout`, `agent/desktop/baseliner-tray`
+
+#### Symptoms
+- The new Rust tray app could not build from the checked-in crate state.
+- `Cargo.toml` declared `src/main.rs`, but the file did not exist.
+- The startup-registration command emitted by the Rust tray code had a stray trailing quote after `--refresh-seconds`, which would register an invalid HKCU Run command even after the app built.
+- Packaging still treated the older `.NET` tray as the preferred native target, so the unfinished Rust crate was not integrated into normal agent builds.
+
+#### Reproduction
+1. Open `agent/desktop/baseliner-tray/Cargo.toml`.
+2. Observe the binary entry points at `src/main.rs`.
+3. Check the crate contents and see that `src/main.rs` is missing.
+4. Run `cargo check --manifest-path agent\desktop\baseliner-tray\Cargo.toml`.
+5. Review `agent/desktop/baseliner-tray/src/startup.rs` and observe the malformed autostart command string.
+
+#### Evidence
+- Initial repo inspection showed `agent/desktop/baseliner-tray/` with support modules but no `src/main.rs`.
+- `cargo check --manifest-path agent\desktop\baseliner-tray\Cargo.toml` initially failed before implementation because the declared binary entrypoint did not exist.
+- `agent/desktop/baseliner-tray/src/startup.rs` produced:
+  - `"--refresh-seconds {refresh_secs}"` with an extra trailing quote in the registered command line.
+- `agent/packaging/Build-Agent.ps1` preferred `.NET` publish and only fell back to the legacy Python tray build.
+
+#### Impact
+- The Rust tray rewrite could not be completed or validated from the checked-in worktree.
+- Even if completed manually, normal packaging would still bypass the Rust tray.
+- Per-user autostart for the Rust tray would register a broken command line.
+
+#### Root Cause
+- The Rust rewrite had been left mid-port: helper modules existed, but the actual tray host process and build integration had not been added yet.
+- The startup-registration code was copied with a quoting error and never compile-tested end to end.
+
+#### Resolution
+- Added `agent/desktop/baseliner-tray/src/main.rs` implementing the tray host:
+  - single-instance mutex
+  - broker-first snapshot refresh with `baseliner-agent.exe` fallback
+  - tray icon/menu actions
+  - support-bundle creation
+  - per-user startup toggle
+  - status window lifecycle
+- Fixed the HKCU Run command quoting in `agent/desktop/baseliner-tray/src/startup.rs`.
+- Updated the Rust crate imports/features so the Win32 bindings compile cleanly.
+- Updated `agent/packaging/Build-Agent.ps1` to prefer `cargo build --release`, copy tray assets into the staged tray payload, fall back to `.NET` only when Rust is unavailable, and keep the Python tray as the last fallback.
+- Updated documentation and packaging-script assertions to reflect Rust as the preferred tray implementation.
+
+#### Verification
+- `cargo check --manifest-path agent\desktop\baseliner-tray\Cargo.toml`
+- `cargo build --release --manifest-path agent\desktop\baseliner-tray\Cargo.toml`
+- Inline Python assertion run against `agent/packaging/Build-Agent.ps1` covering the updated packaging-script expectations
+
 ### BUG-20260402-009
 
 - Status: `resolved`

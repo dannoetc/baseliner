@@ -45,6 +45,44 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$script:InstallerTranscriptStarted = $false
+$script:InstallerTranscriptPath = ""
+
+function Start-InstallerTranscriptIfPossible {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        }
+        Start-Transcript -Path $Path -Force | Out-Null
+        $script:InstallerTranscriptStarted = $true
+        $script:InstallerTranscriptPath = $Path
+        Write-Host "[INFO] Installer transcript: $Path"
+    }
+    catch {
+        Write-Host "[WARN] Failed to start installer transcript: $_"
+    }
+}
+
+function Stop-InstallerTranscriptIfStarted {
+    if (-not $script:InstallerTranscriptStarted) {
+        return
+    }
+    try {
+        Stop-Transcript | Out-Null
+    }
+    catch {
+    }
+    finally {
+        $script:InstallerTranscriptStarted = $false
+    }
+}
+
+trap {
+    Stop-InstallerTranscriptIfStarted
+    throw
+}
 
 function Test-IsAdministrator {
     $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -320,6 +358,12 @@ if (-not (Test-IsAdministrator)) {
     throw "This installer must be run from an elevated (Administrator) PowerShell."
 }
 
+$bootstrapProgramData = $env:ProgramData
+if (-not $bootstrapProgramData) { $bootstrapProgramData = "C:\ProgramData" }
+$bootstrapLogsDir = Join-Path $bootstrapProgramData "Baseliner\logs"
+$bootstrapTranscriptPath = Join-Path $bootstrapLogsDir ("installer-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+Start-InstallerTranscriptIfPossible -Path $bootstrapTranscriptPath
+
 if ($IntervalSeconds -lt 30) { throw "IntervalSeconds must be >= 30 (got $IntervalSeconds)" }
 if ($HeartbeatIntervalSeconds -lt 0) { throw "HeartbeatIntervalSeconds must be >= 0 (got $HeartbeatIntervalSeconds)" }
 if ($JitterSeconds -lt 0) { throw "JitterSeconds must be >= 0 (got $JitterSeconds)" }
@@ -496,7 +540,8 @@ $hasToken = Test-Path -LiteralPath $tokenPath
 if (-not $SkipEnroll) {
     if ($ReEnroll -or (-not $hasToken)) {
         if (-not $EnrollToken -and -not $BulkTokenId) {
-            throw "EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll)."
+            Write-Host "[FAIL] EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll)."
+            exit 1
         }
         Write-Host "[INFO] Enrolling device..."
         $enrollArgs = @(
@@ -516,7 +561,10 @@ if (-not $SkipEnroll) {
             $enrollArgs += @("--tags", $Tags)
         }
         & $exePath @enrollArgs
-        if ($LASTEXITCODE -ne 0) { throw "Enroll failed: exit_code=$LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[FAIL] Enroll failed: exit_code=$LASTEXITCODE"
+            exit 1
+        }
         Write-Host "[OK] Enrolled."
     }
     else {
@@ -554,25 +602,31 @@ catch {
 # Compose binPath - include --service to force service mode
 $binPath = '"' + $exePath + '" --service'
 
-# If service exists, update config; otherwise create it.
-$existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
-if ($existingSvc) {
-    Write-Host "[INFO] Service exists; updating configuration"
-    try {
-        if ($existingSvc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+try {
+    # If service exists, update config; otherwise create it.
+    $existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+    if ($existingSvc) {
+        Write-Host "[INFO] Service exists; updating configuration"
+        try {
+            if ($existingSvc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+        }
+        catch { }
+        Invoke-ScOrThrow -Arguments @("config", $svcName, "binPath=", $binPath, "start=", "auto") -Action "config"
+        Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
     }
-    catch { }
-    Invoke-ScOrThrow -Arguments @("config", $svcName, "binPath=", $binPath, "start=", "auto") -Action "config"
-    Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
-}
-else {
-    Invoke-ScOrThrow -Arguments @("create", $svcName, "binPath=", $binPath, "start=", "auto", "DisplayName=", "$svcDisplay") -Action "create"
-    Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
+    else {
+        Invoke-ScOrThrow -Arguments @("create", $svcName, "binPath=", $binPath, "start=", "auto", "DisplayName=", "$svcDisplay") -Action "create"
+        Invoke-ScOrThrow -Arguments @("description", $svcName, "$svcDesc") -Action "description"
+    }
+} catch {
+    Write-Host "[FAIL] Service registration failed: ""$($Error[0])"""
+    exit 5
 }
 
 $svcCheck = Get-Service -Name $svcName -ErrorAction SilentlyContinue
 if (-not $svcCheck) {
-    throw "Service $svcName was not found after install/update."
+    Write-Host "[FAIL] Service $svcName was not found after install/update."
+    exit 5
 }
 
 # Set environment variable for service to know it should run in service mode
@@ -588,8 +642,26 @@ Write-Host "[OK] Service installed/updated: $svcName"
 
 if ($StartNow) {
     Write-Host "[INFO] Starting service..."
-    Start-Service -Name $svcName
-    Write-Host "[OK] Started."
+    try {
+        Start-Service -Name $svcName
+        # Verify it actually reached Running state
+        $runningError = $null
+        try {
+            (Get-Service -Name $svcName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        } catch {
+            $runningError = $_
+        }
+        $finalState = (Get-Service -Name $svcName).Status
+        if ($finalState -eq 'Running') {
+            Write-Host "[OK] Started."
+        } else {
+            Write-Host "[FAIL] Service start failed or timed out. Final state: $finalState. Error: $runningError"
+            exit 6
+        }
+    } catch {
+        Write-Host "[FAIL] Service start failed: ""$($Error[0])"""
+        exit 6
+    }
 }
 
 Write-Host ""
@@ -597,9 +669,14 @@ Write-Host "[OK] Install complete."
 Write-Host "    Config:       $configPath"
 Write-Host "    State:        $stateDir"
 Write-Host "    Run-loop log: $runLoopLog"
+if ($script:InstallerTranscriptPath) {
+    Write-Host "    Transcript:   $script:InstallerTranscriptPath"
+}
 if ($DisableTrayStartup) {
     Write-Host "    Tray startup: disabled"
 }
 else {
     Write-Host "    Tray startup: HKLM\\...\\Run\\$trayRunValueName"
 }
+
+Stop-InstallerTranscriptIfStarted

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +12,7 @@ SMOKE_SCRIPT = ROOT / "scripts" / "smoke-agent-lifecycle.ps1"
 UPDATE_SCRIPT = REPO_ROOT / "scripts" / "agent" / "Update-BaselinerAgent.ps1"
 PREPARE_RELEASE_SCRIPT = REPO_ROOT / "scripts" / "agent" / "prepare-agent-release.sh"
 UPDATE_SMOKE_SCRIPT = ROOT / "scripts" / "smoke-agent-update.ps1"
+RUST_TRAY_MANIFEST = ROOT / "desktop" / "baseliner-tray" / "manifest.xml"
 
 
 def test_build_agent_bootstraps_venv_without_ensurepip_creation() -> None:
@@ -19,8 +21,11 @@ def test_build_agent_bootstraps_venv_without_ensurepip_creation() -> None:
     assert "--without-pip" in text
     assert '"--python"' in text
     assert "Bootstrapping build venv pip via host pip" in text
+    assert ".cargo\\bin\\cargo.exe" in text
+    assert "cargo build" in text
     assert ".dotnet\\dotnet.exe" in text
     assert "dotnet publish" in text
+    assert "Copy-TrayAssets" in text
     assert 'Update-BaselinerAgent.ps1") -Destination' in text
     assert 'Repair-BaselinerAgent.ps1") -Destination' in text
 
@@ -89,3 +94,10 @@ def test_update_smoke_script_exercises_updater() -> None:
     assert "Update-BaselinerAgent.ps1" in text
     assert "LocalPayloadDir" in text
     assert "Agent update smoke passed" in text
+
+
+def test_rust_tray_manifest_is_well_formed_xml() -> None:
+    text = RUST_TRAY_MANIFEST.read_text(encoding="utf-8")
+    root = ET.fromstring(text)
+
+    assert root.tag.endswith("assembly")

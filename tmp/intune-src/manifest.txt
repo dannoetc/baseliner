@@ -1,6 +1,9 @@
 Install-BaselinerAgent.ps1
 README.md
+Repair-BaselinerAgent.ps1
 Uninstall-BaselinerAgent.ps1
+Update-BaselinerAgent.ps1
+_internal/81d243bd2c585b0f4821__mypyc.cp312-win_amd64.pyd
 _internal/PIL/_avif.cp312-win_amd64.pyd
 _internal/PIL/_imaging.cp312-win_amd64.pyd
 _internal/PIL/_imagingcms.cp312-win_amd64.pyd
@@ -950,6 +953,7 @@ _internal/base_library.zip
 _internal/baseliner_assets/tray_logo.png
 _internal/certifi/cacert.pem
 _internal/certifi/py.typed
+_internal/charset_normalizer/cd.cp312-win_amd64.pyd
 _internal/charset_normalizer/md.cp312-win_amd64.pyd
 _internal/libcrypto-3.dll
 _internal/libffi-8.dll
@@ -982,7 +986,6 @@ _internal/win32/win32api.pyd
 _internal/win32/win32event.pyd
 _internal/win32/win32evtlog.pyd
 _internal/win32/win32file.pyd
-_internal/win32/win32gui.pyd
 _internal/win32/win32pipe.pyd
 _internal/win32/win32process.pyd
 _internal/win32/win32profile.pyd
@@ -992,4 +995,4 @@ _internal/win32/win32ts.pyd
 _internal/zlib1.dll
 baseliner-agent.exe
 baseliner-tray.exe
-manifest.sha256
+baseliner_assets/tray_logo.png
