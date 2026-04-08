@@ -59,11 +59,13 @@ import {
   useLocation,
   useNavigate,
   useSearchParams,
+  useParams,
 } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
 import RunLibraryScriptModal from "../components/library/RunLibraryScriptModal";
 import QueryStateCard from "../components/states/QueryStateCard";
 import DynamicGroupList from "../components/dynamicGroups/DynamicGroupList";
+import DeviceDetailConsole from "../components/devices/DeviceDetailConsole";
 import {
   complianceSignalMeta,
   healthSignalMeta,
@@ -280,6 +282,7 @@ const isDeviceOnline = (device: DeviceRow) => {
 export default function DevicesPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { deviceId: routeDeviceId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const limit = 50;
   const initialState = parseDevicesQueryState(searchParams, limit);
@@ -294,6 +297,8 @@ export default function DevicesPage() {
   const [quickView, setQuickView] = useState(initialState.quickView);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(initialState.selectedDeviceId);
+
+  const isConsoleOpen = !!routeDeviceId;
 
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false);
   const [moveGroupOpen, setMoveGroupOpen] = useState(false);
@@ -417,7 +422,9 @@ export default function DevicesPage() {
     setConfirmAction(null); setConfirmText("");
   };
 
-  const openInspector = (id: string) => { setSelectedDeviceId(id); openHud(); };
+  const openInspector = (id: string) => { 
+    navigate(`/devices/${id}${location.search}`);
+  };
 
   const allVisibleSelected = visibleItems.length > 0 && visibleItems.every(d => selectedIds.includes(d.id));
   const someVisibleSelected = selectedIds.length > 0 && !allVisibleSelected;
@@ -426,71 +433,78 @@ export default function DevicesPage() {
   if (devicesQuery.isError) return <QueryStateCard title="Connection Interrupted" message="Unable to establish link with Fleet Matrix." onRetry={() => devicesQuery.refetch()} technicalDetails={devicesQuery.error} />;
 
   return (
-    <Box className={classes.devicesRoot}>
+    <Box className={classes.devicesRoot} data-console-open={isConsoleOpen}>
       <div className={classes.grain} />
-      <Stack gap="lg">
-        <Card radius="lg" p="md" className={`${classes.glassCard} ${classes.auraBox} ${classes.headerAura}`}>
-          <Group justify="space-between" align="flex-end" wrap="nowrap">
-            <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px', color: 'var(--mantine-color-gray-9)' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="olive.7" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
-            <Group gap="sm">
-              <Button leftSection={<IconPlus size={16} />} variant="filled" color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
-              <Button leftSection={<IconUsers size={16} />} variant="outline" color="olive" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
+      
+      <Group align="flex-start" wrap="nowrap" gap={0} className={classes.layoutGroup}>
+        {/* Left Side: Inventory List */}
+        <Stack gap="lg" className={classes.inventorySection}>
+          <Card radius="lg" p="md" className={`${classes.glassCard} ${classes.auraBox} ${classes.headerAura}`}>
+            <Group justify="space-between" align="flex-end" wrap="nowrap">
+              <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px', color: 'var(--mantine-color-gray-9)' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="olive.7" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
+              <Group gap="sm">
+                <Button leftSection={<IconPlus size={16} />} variant="filled" color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
+                <Button leftSection={<IconUsers size={16} />} variant="outline" color="olive" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
+              </Group>
             </Group>
-          </Group>
-          <SimpleGrid cols={{ base: 1, sm: 2, md: 5 }} spacing="md" mt="xl">
-            <TextInput placeholder="Search hostname..." leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} className={classes.tacticalSearch} />
-            <Select data={deviceGroupOptions} value={deviceGroupId} onChange={(v) => setDeviceGroupId(v || 'all')} variant="filled" className={classes.tacticalSelect} />
-            <Select data={[{ value: 'all', label: 'All Status' }, { value: 'active', label: 'Active' }, { value: 'deleted', label: 'Deleted' }]} value={statusFilter} onChange={(v) => setStatusFilter(v || 'all')} variant="filled" className={classes.tacticalSelect} />
-            <Select data={[{ value: 'last_seen_desc', label: 'Last seen (newest)' }, { value: 'last_seen_asc', label: 'Last seen (oldest)' }, { value: 'hostname_asc', label: 'Hostname (A–Z)' }]} value={sortKey} onChange={(v) => setSortKey(v || 'last_seen_desc')} variant="filled" className={classes.tacticalSelect} />
-            <SegmentedControl value={quickView} onChange={(v) => setQuickView(v as QuickView)} data={["all", "needs-attention", "offline"].map(v => ({ label: v.replace('-', ' ').toUpperCase(), value: v }))} size="xs" />
-          </SimpleGrid>
-        </Card>
+            <SimpleGrid cols={{ base: 1, sm: isConsoleOpen ? 2 : 2, md: isConsoleOpen ? 3 : 5 }} spacing="md" mt="xl">
+              <TextInput placeholder="Search hostname..." leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} className={classes.tacticalSearch} />
+              <Select data={deviceGroupOptions} value={deviceGroupId} onChange={(v) => setDeviceGroupId(v || 'all')} variant="filled" className={classes.tacticalSelect} />
+              <Select data={[{ value: 'all', label: 'All Status' }, { value: 'active', label: 'Active' }, { value: 'deleted', label: 'Deleted' }]} value={statusFilter} onChange={(v) => setStatusFilter(v || 'all')} variant="filled" className={classes.tacticalSelect} />
+              {!isConsoleOpen && (
+                <>
+                  <Select data={[{ value: 'last_seen_desc', label: 'Last seen (newest)' }, { value: 'last_seen_asc', label: 'Last seen (oldest)' }, { value: 'hostname_asc', label: 'Hostname (A–Z)' }]} value={sortKey} onChange={(v) => setSortKey(v || 'last_seen_desc')} variant="filled" className={classes.tacticalSelect} />
+                  <SegmentedControl value={quickView} onChange={(v) => setQuickView(v as QuickView)} data={["all", "needs-attention", "offline"].map(v => ({ label: v.replace('-', ' ').toUpperCase(), value: v }))} size="xs" />
+                </>
+              )}
+            </SimpleGrid>
+          </Card>
 
-        <Card radius="lg" p={0} className={`${classes.glassCard} ${classes.auraBox}`}>
-          <Table verticalSpacing="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th style={{ width: 40 }}><Checkbox checked={allVisibleSelected} indeterminate={someVisibleSelected} onChange={(e) => setSelectedIds(e.currentTarget.checked ? visibleItems.map(d => d.id) : [])} /></Table.Th>
-                <Table.Th className={classes.monoHeader}>Endpoint // Identifier</Table.Th>
-                <Table.Th className={classes.monoHeader}>OS_Platform</Table.Th>
-                <Table.Th className={classes.monoHeader}>Compliance</Table.Th>
-                <Table.Th className={classes.monoHeader}>Status</Table.Th>
-                <Table.Th className={classes.monoHeader}>Last_Seen</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {visibleItems.map((device) => {
-                const online = isDeviceOnline(device);
-                const score = device.health?.compliance_score ?? 100;
-                const isActive = selectedDeviceId === device.id;
-                const isSelected = selectedIds.includes(device.id);
+          <Card radius="lg" p={0} className={`${classes.glassCard} ${classes.auraBox}`}>
+            <Table verticalSpacing="sm">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th style={{ width: 40 }}><Checkbox checked={allVisibleSelected} indeterminate={someVisibleSelected} onChange={(e) => setSelectedIds(e.currentTarget.checked ? visibleItems.map(d => d.id) : [])} /></Table.Th>
+                  <Table.Th className={classes.monoHeader}>Endpoint // Identifier</Table.Th>
+                  {!isConsoleOpen && <Table.Th className={classes.monoHeader}>OS_Platform</Table.Th>}
+                  <Table.Th className={classes.monoHeader}>Compliance</Table.Th>
+                  <Table.Th className={classes.monoHeader}>Status</Table.Th>
+                  {!isConsoleOpen && <Table.Th className={classes.monoHeader}>Last_Seen</Table.Th>}
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {visibleItems.map((device) => {
+                  const online = isDeviceOnline(device);
+                  const score = device.health?.compliance_score ?? 100;
+                  const isActive = routeDeviceId === device.id;
+                  const isSelected = selectedIds.includes(device.id);
 
-                return (
-                  <Table.Tr key={device.id} className={`${classes.diagnosticStrip} ${isActive ? classes.diagnosticStripActive : ''}`} onClick={() => openInspector(device.id)}>
-                    <Table.Td onClick={(e) => e.stopPropagation()}><Checkbox checked={isSelected} onChange={(e) => { const on = e.currentTarget.checked; setSelectedIds(prev => on ? [...prev, device.id] : prev.filter(id => id !== device.id)) }} /></Table.Td>
-                    <Table.Td><Stack gap={0}><Anchor component={Link} to={`/devices/${device.id}`} className={classes.hostnameLink}>{device.hostname || 'UNNAMED_HOST'}</Anchor><Text fz={10} c="dimmed" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
-                    <Table.Td><Group gap="xs"><IconDeviceDesktop size={14} color="gray" /><Text fz="xs" fw={600} c="gray.8">{device.os} {device.arch}</Text></Group></Table.Td>
-                    <Table.Td><Group gap="sm"><MicroGauge value={score} color={score < 100 ? 'orange' : 'olive'} /><Text fz="xs" fw={800}>{score}%</Text></Group></Table.Td>
-                    <Table.Td><Group gap="xs"><NeonStatusDot online={online} /><Text fz={10} fw={800} tt="uppercase" c={online ? "olive.7" : "gray.6"}>{online ? "Online" : "Offline"}</Text></Group></Table.Td>
-                    <Table.Td><Text fz="xs" fw={600} c="gray.7">{new Date(device.last_seen_at || '').toLocaleTimeString()}</Text></Table.Td>
-                  </Table.Tr>
-                );
-              })}
-            </Table.Tbody>
-          </Table>
-        </Card>
-      </Stack>
+                  return (
+                    <Table.Tr key={device.id} className={`${classes.diagnosticStrip} ${isActive ? classes.diagnosticStripActive : ''}`} onClick={() => openInspector(device.id)}>
+                      <Table.Td onClick={(e) => e.stopPropagation()}><Checkbox checked={isSelected} onChange={(e) => { const on = e.currentTarget.checked; setSelectedIds(prev => on ? [...prev, device.id] : prev.filter(id => id !== device.id)) }} /></Table.Td>
+                      <Table.Td><Stack gap={0}><Anchor component={Link} to={`/devices/${device.id}${location.search}`} className={classes.hostnameLink} onClick={(e) => e.preventDefault()}>{device.hostname || 'UNNAMED_HOST'}</Anchor><Text fz={10} c="dimmed" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
+                      {!isConsoleOpen && <Table.Td><Group gap="xs"><IconDeviceDesktop size={14} color="gray" /><Text fz="xs" fw={600} c="gray.8">{device.os} {device.arch}</Text></Group></Table.Td>}
+                      <Table.Td><Group gap="sm"><MicroGauge value={score} color={score < 100 ? 'orange' : 'olive'} /><Text fz="xs" fw={800}>{score}%</Text></Group></Table.Td>
+                      <Table.Td><Group gap="xs"><NeonStatusDot online={online} /><Text fz={10} fw={800} tt="uppercase" c={online ? "olive.7" : "gray.6"}>{online ? "Online" : "Offline"}</Text></Group></Table.Td>
+                      {!isConsoleOpen && <Table.Td><Text fz="xs" fw={600} c="gray.7">{new Date(device.last_seen_at || '').toLocaleTimeString()}</Text></Table.Td>}
+                    </Table.Tr>
+                  );
+                })}
+              </Table.Tbody>
+            </Table>
+          </Card>
+        </Stack>
 
-      <Drawer opened={hudOpened} onClose={closeHud} position="right" size="md" title="[ HARDWARE_DIAGNOSTIC_HUD ]" className={classes.hardwareHud} styles={{ content: { background: 'rgba(15, 20, 18, 0.98)', color: 'white' }, header: { background: 'transparent', borderBottom: '1px solid rgba(108, 139, 61, 0.3)', padding: '20px' }, title: { fontFamily: 'IBM Plex Mono', fontWeight: 800, color: 'var(--mantine-color-olive-5)' } }}>
-        {selectedDevice && (
-          <Stack p="md" gap="xl">
-            <Box><Text className={classes.hudSectionLabel}>// SYSTEM_IDENTIFIER</Text><Stack gap={4}><div className={classes.hudEntry}><span className={classes.hudKey}>HOSTNAME</span><span className={classes.hudValue}>{selectedDevice.hostname}</span></div><div className={classes.hudEntry}><span className={classes.hudKey}>DEVICE_ID</span><span className={classes.hudValue}>{selectedDevice.id}</span></div><div className={classes.hudEntry}><span className={classes.hudKey}>OS_BUILD</span><span className={classes.hudValue}>{selectedDevice.os_version}</span></div></Stack></Box>
-            <Box><Text className={classes.hudSectionLabel}>// TELEMETRY_SNAPSHOT</Text><Card withBorder p="md" radius="md" style={{ background: 'rgba(255,255,255,0.03)', borderColor: 'rgba(108,139,61,0.2)' }}><Group justify="space-between"><Stack gap={0}><Text fz={10} fw={800} c="olive.5">COMPLIANCE</Text><Text fz={24} fw={900}>{selectedDevice.health?.compliance_score ?? 100}%</Text></Stack><IconShieldCheck size={40} color="var(--mantine-color-olive-6)" /></Group></Card></Box>
-            <Box><Text className={classes.hudSectionLabel}>// QUICK_COMMANDS</Text><SimpleGrid cols={2} spacing="sm"><Button variant="outline" color="olive" leftSection={<IconRocket size={14} />} className={classes.monoHeader} onClick={() => queueCommand("Force Sync", [selectedDevice.id], { type: "trigger_run", priority: 10 })}>FORCE_SYNC</Button><Button variant="outline" color="orange" leftSection={<IconActivity size={14} />} className={classes.monoHeader} onClick={() => queueCommand("Diagnostics", [selectedDevice.id], { type: "one_off", priority: 20, payload: { op: "collect_diagnostics" } })}>DIAGNOSTICS</Button></SimpleGrid></Box>
-            <Button fullWidth component={Link} to={`/devices/${selectedDevice.id}`} rightSection={<IconArrowUpRight size={16} />}>OPEN_FULL_BLUEPRINT</Button>
-          </Stack>
+        {/* Right Side: Command Console */}
+        {isConsoleOpen && (
+          <Box className={classes.consoleSection}>
+            <DeviceDetailConsole 
+              deviceId={routeDeviceId!} 
+              onClose={() => navigate(`/devices${location.search}`)} 
+            />
+          </Box>
         )}
-      </Drawer>
+      </Group>
 
       {selectedIds.length > 0 && (
         <Box className={classes.bulkDock}>

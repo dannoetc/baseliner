@@ -226,6 +226,43 @@
     position: relative;
 }
 
+.layoutGroup {
+    width: 100%;
+    min-height: calc(100vh - 64px);
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.inventorySection {
+    flex: 1;
+    min-width: 0;
+    padding: 24px;
+    transition: flex 0.4s ease;
+}
+
+.consoleSection {
+    width: 0;
+    flex: 0;
+    opacity: 0;
+    visibility: hidden;
+    height: calc(100vh - 64px);
+    position: sticky;
+    top: 0;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    background: rgba(15, 20, 18, 0.98);
+}
+
+.devicesRoot[data-console-open='true'] .inventorySection {
+    flex: 0 0 400px;
+    padding-right: 0;
+}
+
+.devicesRoot[data-console-open='true'] .consoleSection {
+    flex: 1;
+    width: auto;
+    opacity: 1;
+    visibility: visible;
+}
+
 /* Floating Command Dock */
 .bulkDock {
     position: fixed;

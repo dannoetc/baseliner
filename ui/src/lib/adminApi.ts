@@ -394,6 +394,8 @@ export interface DeviceCommandRecord {
   error?: string | null;
 }
 
+export type CommandRecord = DeviceCommandRecord;
+
 export interface DeviceCommandListResponse {
   items: DeviceCommandRecord[];
   limit: number;
@@ -1081,6 +1083,44 @@ export async function createAutomationSchedule(
       {
         method: "POST",
         body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
+}
+
+export async function updateAutomationSchedule(
+  tenantId: string,
+  scheduleId: string,
+  payload: {
+    name?: string
+    interval_seconds?: number
+    jitter_seconds?: number
+    enabled?: boolean
+    payload_json?: Record<string, unknown>
+  }
+): Promise<AutomationScheduleRecord> {
+  return apiFetch(
+    `/api/v1/admin/automation/schedules/${scheduleId}`,
+    withTenant(
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
+}
+
+export async function deleteAutomationSchedule(
+  tenantId: string,
+  scheduleId: string
+): Promise<{ ok: boolean }> {
+  return apiFetch(
+    `/api/v1/admin/automation/schedules/${scheduleId}`,
+    withTenant(
+      {
+        method: "DELETE",
       },
       tenantId
     )

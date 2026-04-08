@@ -1,0 +1,130 @@
+.consoleRoot {
+    position: relative;
+    height: 100%;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: var(--mantine-color-gray-3);
+    font-family: 'IBM Plex Sans', sans-serif;
+}
+
+.glassBacking {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 20, 18, 0.94);
+    backdrop-filter: blur(20px);
+    border-left: 1px solid rgba(116, 129, 92, 0.3);
+    z-index: -1;
+}
+
+.scrollRegion {
+    flex: 1;
+}
+
+.contentStack {
+    max-width: 1200px;
+    margin: 0 auto;
+    width: 100%;
+}
+
+.heroTitle {
+    color: white;
+    font-weight: 900;
+    letter-spacing: -1px;
+    font-size: 28px;
+    line-height: 1.1;
+}
+
+.pulseTile {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(116, 129, 92, 0.15);
+    border-radius: 12px;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pulseLabel {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px;
+    font-weight: 800;
+    color: var(--mantine-color-olive-6);
+    letter-spacing: 1px;
+}
+
+.pulseValue {
+    font-weight: 800;
+    font-size: 18px;
+    color: white;
+}
+
+.tabsList {
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(116, 129, 92, 0.2);
+    border-radius: 999px;
+    padding: 4px;
+    display: inline-flex;
+}
+
+.tabsTab {
+    border-radius: 999px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: var(--mantine-color-gray-6);
+    padding: 6px 16px;
+    transition: all 0.2s ease;
+}
+
+.tabsTab[data-active='true'] {
+    background: var(--mantine-color-olive-6);
+    color: white;
+    box-shadow: 0 0 15px rgba(116, 129, 92, 0.4);
+}
+
+.consoleCard {
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(116, 129, 92, 0.1);
+    border-radius: 16px;
+}
+
+.tacticalTable {
+    width: 100%;
+}
+
+.tacticalTable thead th {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px;
+    color: var(--mantine-color-gray-6);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    border-bottom: 1.5px solid rgba(116, 129, 92, 0.2);
+}
+
+.tacticalTable tbody td {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.itemRow {
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.clickableRow {
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.clickableRow:hover {
+    background: rgba(116, 129, 92, 0.05);
+}
+
+.loadingState {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
