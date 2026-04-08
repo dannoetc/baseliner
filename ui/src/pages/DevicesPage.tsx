@@ -468,7 +468,7 @@ export default function DevicesPage() {
                 return (
                   <Table.Tr key={device.id} className={`${classes.diagnosticStrip} ${isActive ? classes.diagnosticStripActive : ''}`} onClick={() => openInspector(device.id)}>
                     <Table.Td onClick={(e) => e.stopPropagation()}><Checkbox checked={isSelected} onChange={(e) => { const on = e.currentTarget.checked; setSelectedIds(prev => on ? [...prev, device.id] : prev.filter(id => id !== device.id)) }} /></Table.Td>
-                    <Table.Td><Stack gap={0}><Text className={classes.hostnameLink}>{device.hostname || 'UNNAMED_HOST'}</Text><Text fz={10} c="dimmed" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
+                    <Table.Td><Stack gap={0}><Anchor component={Link} to={`/devices/${device.id}`} className={classes.hostnameLink}>{device.hostname || 'UNNAMED_HOST'}</Anchor><Text fz={10} c="dimmed" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
                     <Table.Td><Group gap="xs"><IconDeviceDesktop size={14} color="gray" /><Text fz="xs" fw={600} c="gray.8">{device.os} {device.arch}</Text></Group></Table.Td>
                     <Table.Td><Group gap="sm"><MicroGauge value={score} color={score < 100 ? 'orange' : 'olive'} /><Text fz="xs" fw={800}>{score}%</Text></Group></Table.Td>
                     <Table.Td><Group gap="xs"><NeonStatusDot online={online} /><Text fz={10} fw={800} tt="uppercase" c={online ? "olive.7" : "gray.6"}>{online ? "Online" : "Offline"}</Text></Group></Table.Td>
