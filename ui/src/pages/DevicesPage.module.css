@@ -236,35 +236,42 @@
     flex: 1;
     min-width: 0;
     padding: 24px;
-    transition: flex 0.4s ease;
+    transition: padding 0.4s ease;
 }
 
 .consoleSection {
-    width: 0;
-    flex: 0;
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 60%;
+    max-width: 900px;
+    height: calc(100vh - 64px);
+    z-index: 50;
     opacity: 0;
     visibility: hidden;
-    height: calc(100vh - 64px);
-    position: sticky;
-    top: 0;
+    transform: translateX(20px);
     transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-    /* Technical Tint: Forest-Gray with lower opacity */
-    background: rgba(20, 25, 22, 0.35);
-    /* Immersive Blur: Increased for 'milky' depth */
-    backdrop-filter: blur(40px);
-    -webkit-backdrop-filter: blur(40px);
+    
+    /* Harmonious Nav-Bar Hue (Translucent) */
+    background: linear-gradient(180deg, rgba(61, 68, 64, 0.45) 0%, rgba(73, 79, 75, 0.45) 100%);
+    
+    /* Maximum Immersive Blur */
+    backdrop-filter: blur(64px);
+    -webkit-backdrop-filter: blur(64px);
+    
+    border-left: 1px solid rgba(173, 190, 131, 0.2);
+    box-shadow: -10px 0 40px rgba(0, 0, 0, 0.3);
 }
 
 .devicesRoot[data-console-open='true'] .inventorySection {
-    flex: 0 0 400px;
-    padding-right: 0;
+    /* Don't squash, just add some breathable room on the right */
+    padding-right: 40px;
 }
 
 .devicesRoot[data-console-open='true'] .consoleSection {
-    flex: 1;
-    width: auto;
     opacity: 1;
     visibility: visible;
+    transform: translateX(0);
 }
 
 /* Floating Command Dock */

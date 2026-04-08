@@ -9,16 +9,6 @@
     font-family: 'IBM Plex Sans', sans-serif;
 }
 
-.glassBacking {
-    position: absolute;
-    inset: 0;
-    background: rgba(20, 25, 22, 0.45);
-    backdrop-filter: blur(40px);
-    -webkit-backdrop-filter: blur(40px);
-    border-left: 1px solid rgba(116, 129, 92, 0.3);
-    z-index: -1;
-}
-
 .scrollRegion {
     flex: 1;
 }
