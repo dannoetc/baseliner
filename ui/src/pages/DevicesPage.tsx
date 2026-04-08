@@ -361,8 +361,18 @@ export default function DevicesPage() {
 
   useEffect(() => {
     const nextParams = buildDevicesQueryStateParams({ q, deviceGroupId, statusFilter, activeOnly, sortKey, quickView, offset, selectedDeviceId });
-    const current = new URLSearchParams(location.search).toString();
-    if (nextParams.toString() !== current) setSearchParams(nextParams, { replace: true });
+    
+    // Merge in sub-params from the console if it's open, preserving them
+    const currentParams = new URLSearchParams(location.search);
+    ['tab', 'historyFilter', 'runId', 'commandId'].forEach(key => {
+      const val = currentParams.get(key);
+      if (val) nextParams.set(key, val);
+    });
+
+    const currentStr = currentParams.toString();
+    if (nextParams.toString() !== currentStr) {
+      setSearchParams(nextParams, { replace: true });
+    }
   }, [q, deviceGroupId, statusFilter, activeOnly, sortKey, quickView, offset, selectedDeviceId, location.search, setSearchParams]);
 
   const runBulkAction = async (action: () => Promise<any>, successMessage: string) => {

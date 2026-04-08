@@ -248,7 +248,8 @@
     position: sticky;
     top: 0;
     transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-    background: rgba(15, 20, 18, 0.98);
+    background: rgba(15, 20, 18, 0.45);
+    backdrop-filter: blur(20px);
 }
 
 .devicesRoot[data-console-open='true'] .inventorySection {

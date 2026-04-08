@@ -232,18 +232,8 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
     setSelectedCommandId((prev) => prev !== parsed.commandId ? parsed.commandId : prev)
   }, [location.search])
 
-  useEffect(() => {
-    const nextParams = buildDeviceDetailQueryStateParams({
-      tab: activeTab,
-      historyFilter,
-      runId: selectedRunId,
-      commandId: selectedCommandId,
-    })
-    const current = new URLSearchParams(location.search).toString()
-    if (nextParams.toString() !== current) {
-      setSearchParams(nextParams, { replace: true })
-    }
-  }, [activeTab, historyFilter, selectedRunId, selectedCommandId, setSearchParams])
+  // Removed redundant setSearchParams sync hook that caused loops.
+  // URL state is now managed by the parent (DevicesPage).
 
   // Queries
   const qc = useQueryClient(); // Need queryClient for refetches/invalidations
