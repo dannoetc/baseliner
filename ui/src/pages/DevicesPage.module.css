@@ -252,8 +252,8 @@
     transform: translateX(20px);
     transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
     
-    /* Harmonious Nav-Bar Hue (Translucent) */
-    background: linear-gradient(180deg, rgba(61, 68, 64, 0.45) 0%, rgba(73, 79, 75, 0.45) 100%);
+    /* Harmonious Nav-Bar Hue (More Opaque for Structure) */
+    background: linear-gradient(180deg, rgba(61, 68, 64, 0.85) 0%, rgba(73, 79, 75, 0.85) 100%);
     
     /* Maximum Immersive Blur */
     backdrop-filter: blur(64px);
