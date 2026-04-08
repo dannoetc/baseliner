@@ -9,6 +9,7 @@ import {
   buildDeviceDetailQueryStateParams,
   classifyUpdateOfferFreshness,
   commandKindLabel,
+  extractCommandFailureTail,
   extractPolicyManagedWingetPackageIds,
   hasApplicationWorkflowOverflow,
   isUpdateHistoryCommand,
@@ -20,7 +21,7 @@ import {
   resolveUpdateOfferOwnership,
   resolvePolicyResultsSource,
   summarizeCommand,
-} from './DeviceDetailPage'
+} from '../components/devices/DeviceDetailConsole.utils'
 
 describe('parseCommandOutput', () => {
   test('returns empty values for null/undefined/empty string', () => {
@@ -167,11 +168,13 @@ describe('device update command helpers', () => {
   test('treats agent upgrades as update history commands', () => {
     const command = {
       id: 'cmd-agent',
+      tenant_id: 't1',
+      device_id: 'd1',
       type: 'agent_update',
       status: 'succeeded',
       payload: { version: '0.18.3' },
       created_at: '2026-03-15T17:00:00.000Z',
-    }
+    } as any
 
     expect(isUpdateHistoryCommand(command)).toBe(true)
     expect(commandKindLabel(command)).toBe('Agent upgrade')
@@ -182,22 +185,61 @@ describe('device update command helpers', () => {
     expect(
       isUpdateHistoryCommand({
         id: 'cmd-scan',
+        tenant_id: 't1',
+        device_id: 'd1',
         type: 'one_off',
         status: 'succeeded',
         payload: { op: 'update_scan' },
         created_at: '2026-03-15T17:00:00.000Z',
-      })
+      } as any)
     ).toBe(true)
 
     expect(
       isUpdateHistoryCommand({
         id: 'cmd-preflight',
+        tenant_id: 't1',
+        device_id: 'd1',
         type: 'one_off',
         status: 'succeeded',
         payload: { op: 'preflight_summary' },
         created_at: '2026-03-15T17:00:00.000Z',
-      })
+      } as any)
     ).toBe(false)
+  })
+
+  test('extracts the last failed stderr lines for quick triage', () => {
+    expect(
+      extractCommandFailureTail({
+        id: 'cmd-failed',
+        tenant_id: 't1',
+        device_id: 'd1',
+        type: 'agent_update',
+        status: 'failed',
+        payload: { version: '0.19.1' },
+        created_at: '2026-04-02T12:00:00.000Z',
+        output: JSON.stringify({
+          stderr: 'line one\nline two\nline three\nline four',
+          stdout: 'setup started',
+        }),
+        error: 'agent_update exit_code=1',
+      } as any)
+    ).toEqual(['line two', 'line three', 'line four'])
+  })
+
+  test('falls back to command.error when structured output is unavailable', () => {
+    expect(
+      extractCommandFailureTail({
+        id: 'cmd-error',
+        tenant_id: 't1',
+        device_id: 'd1',
+        type: 'one_off',
+        status: 'failed',
+        payload: { op: 'update_install' },
+        created_at: '2026-04-02T12:00:00.000Z',
+        output: null,
+        error: 'winget failed: installer reported access denied',
+      } as any)
+    ).toEqual(['winget failed: installer reported access denied'])
   })
 })
 
@@ -504,7 +546,7 @@ describe('update ownership helpers', () => {
           state: 'managed_by_policy',
           label: 'Managed by policy',
           tone: 'olive',
-          detail: 'Google Chrome is already declared in the effective policy.',
+          detail: 'Declared in effective policy.',
         },
         byId,
         lookup,
@@ -613,7 +655,7 @@ describe('update ownership helpers', () => {
             state: 'managed_by_policy',
             label: 'Managed by policy',
             tone: 'olive',
-            detail: 'Google Chrome is already declared in the effective policy.',
+            detail: 'Declared in effective policy.',
           },
           links: {
             libraryHref: '/library?tab=software&softwareId=item-local-chrome&softwareScope=local',
