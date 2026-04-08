@@ -165,7 +165,11 @@
     height: 6px;
     border-radius: 50%;
     background-color: var(--mantine-color-neon-5);
-    box-shadow: 0 0 8px var(--mantine-color-neon-5), 0 0 14px rgba(204, 255, 0, 0.4);
+    /* Add dark defining ring + existing glows */
+    box-shadow: 
+        0 0 0 1px rgba(0, 0, 0, 0.1),
+        0 0 8px var(--mantine-color-neon-5), 
+        0 0 14px rgba(204, 255, 0, 0.4);
     animation: signalPulseCore 2s infinite ease-in-out;
 }
 
