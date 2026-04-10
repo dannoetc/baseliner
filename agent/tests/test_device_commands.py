@@ -1213,7 +1213,6 @@ def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
             "succeeded": True,
         },
     )
-
     processed = process_device_commands_once(
         server="http://example", state_dir=str(tmp_path), client=client
     )
@@ -1225,6 +1224,11 @@ def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
     out = json.loads(body["output"])
     assert out["version"] == "1.2.3"
     assert out["exit_code"] == 0
+    assert out["install_args"] == ["-Quiet"]
+    assert out["update_transcript_path"] is None
+    assert out["installer_transcript_path"] is None
+    assert out["stdout"] == "ok"
+    assert out["stdout_truncated"] is False
 
 
 def test_process_device_commands_agent_update_hash_mismatch(monkeypatch, tmp_path):

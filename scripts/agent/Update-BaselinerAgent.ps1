@@ -96,6 +96,39 @@ function Write-Utf8NoBom {
     [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
 }
 
+function Get-PowerShellHostPath {
+    try {
+        $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
+        if ($pwsh -and $pwsh.Source) {
+            return $pwsh.Source
+        }
+    }
+    catch {
+    }
+
+    $systemRoot = $env:SystemRoot
+    if (-not $systemRoot) { $systemRoot = "C:\Windows" }
+    $windowsPowerShell = Join-Path $systemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (Test-Path -LiteralPath $windowsPowerShell) {
+        return $windowsPowerShell
+    }
+    return "powershell.exe"
+}
+
+function Try-Download-File {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$Destination
+    )
+    try {
+        Download-File -Url $Url -Destination $Destination
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 function Resolve-HashManifestUrl {
     if ($HashManifestUrl) {
         return $HashManifestUrl
@@ -137,6 +170,25 @@ function Get-FileSha256Hex {
     return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
 }
 
+function Parse-Sha256File {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return ""
+    }
+
+    $line = (Get-Content -LiteralPath $Path -TotalCount 1 | ForEach-Object { $_.Trim() })
+    if (-not $line) {
+        return ""
+    }
+
+    $parts = $line -split '\s+', 2
+    if ($parts.Count -lt 1) {
+        return ""
+    }
+    return ($parts[0] ?? "").Trim().ToLowerInvariant()
+}
+
 function Assert-ManifestHashes {
     param(
         [Parameter(Mandatory)][string]$RootDir,
@@ -173,25 +225,6 @@ function Copy-LocalPayload {
         throw "Local payload directory not found: $SourceDir"
     }
     Copy-Item -Recurse -Force -Path (Join-Path $SourceDir "*") -Destination $DestinationDir
-}
-
-function Get-PowerShellHostPath {
-    try {
-        $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
-        if ($pwsh -and $pwsh.Source) {
-            return $pwsh.Source
-        }
-    }
-    catch {
-    }
-
-    $systemRoot = $env:SystemRoot
-    if (-not $systemRoot) { $systemRoot = "C:\Windows" }
-    $windowsPowerShell = Join-Path $systemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-    if (Test-Path -LiteralPath $windowsPowerShell) {
-        return $windowsPowerShell
-    }
-    return "powershell.exe"
 }
 
 function Quote-PowerShellSingleQuoted {
@@ -323,6 +356,76 @@ finally {
     }
 }
 
+function Try-Expand-RemoteBundlePayload {
+    param(
+        [Parameter(Mandatory)][string]$PayloadBaseUrl,
+        [Parameter(Mandatory)][string]$DestinationDir
+    )
+
+    $bundleUrl = "$PayloadBaseUrl/baseliner-agent-bundle.zip"
+    $bundlePath = Join-Path $DestinationDir "baseliner-agent-bundle.zip"
+    $bundleHashUrl = "$bundleUrl.sha256"
+    $bundleHashPath = "$bundlePath.sha256"
+
+    Write-Host "[INFO] Attempting bundled payload download: $bundleUrl"
+    if (-not (Try-Download-File -Url $bundleUrl -Destination $bundlePath)) {
+        Write-Host "[WARN] Bundled payload unavailable; falling back to manifest downloads."
+        return $false
+    }
+
+    if (Try-Download-File -Url $bundleHashUrl -Destination $bundleHashPath) {
+        $expectedBundleHash = Parse-Sha256File -Path $bundleHashPath
+        if ($expectedBundleHash) {
+            $actualBundleHash = Get-FileSha256Hex -Path $bundlePath
+            if ($actualBundleHash -ne $expectedBundleHash) {
+                throw "Bundled payload sha256 mismatch: expected=$expectedBundleHash actual=$actualBundleHash"
+            }
+            Write-Host "[OK] Bundled payload hash verification passed"
+        }
+    }
+    else {
+        Write-Host "[WARN] Bundled payload hash file unavailable; continuing without zip hash verification."
+    }
+
+    Expand-Archive -LiteralPath $bundlePath -DestinationPath $DestinationDir -Force
+    $bundleManifest = Join-Path $DestinationDir "manifest.txt"
+    $bundleHashManifest = Join-Path $DestinationDir "manifest.sha256"
+    if (Test-Path -LiteralPath $bundleManifest) {
+        if (Test-Path -LiteralPath $bundleHashManifest) {
+            Assert-ManifestHashes -RootDir $DestinationDir -HashManifestPath $bundleHashManifest
+        }
+        else {
+            Write-Host "[WARN] Bundled payload extracted without manifest.sha256; skipping extracted payload hash verification."
+        }
+    }
+    else {
+        throw "Bundled payload extracted without manifest.txt"
+    }
+
+    Write-Host "[OK] Bundled payload extracted"
+    return $true
+}
+
+function Invoke-InstallerScript {
+    param(
+        [Parameter(Mandatory)][string]$InstallerPath,
+        [Parameter(Mandatory)][string[]]$InstallerArgs
+    )
+
+    $powerShellExe = Get-PowerShellHostPath
+    $argumentList = @(
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        $InstallerPath
+    ) + $InstallerArgs
+
+    $proc = Start-Process -FilePath $powerShellExe -ArgumentList $argumentList -Wait -PassThru
+    return [int]$proc.ExitCode
+}
+
 if (-not $TranscriptPath) {
     $programData = Get-CommonProgramDataRoot
     $TranscriptPath = Join-Path $programData ("Baseliner\logs\update-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
@@ -397,6 +500,7 @@ New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
 $manifestPath = Join-Path $workDir "manifest.txt"
 $hashManifestPath = Join-Path $workDir "manifest.sha256"
+$usedBundlePayload = $false
 if ($LocalPayloadDir) {
     Write-Host "[INFO] Copying local payload from: $LocalPayloadDir"
     Copy-LocalPayload -SourceDir $LocalPayloadDir -DestinationDir $workDir
@@ -406,21 +510,25 @@ if ($LocalPayloadDir) {
     }
 }
 else {
-    Write-Host "[INFO] Downloading payload manifest: $ManifestUrl"
-    try {
-        Download-File -Url $ManifestUrl -Destination $manifestPath
-    } catch {
-        Write-Host ("[FAIL] Failed to download payload manifest: " + $_)
-        exit 2
-    }
-
-    if ($HashManifestUrl) {
+    $usedBundlePayload = Try-Expand-RemoteBundlePayload -PayloadBaseUrl $PayloadBaseUrl -DestinationDir $workDir
+    if (-not $usedBundlePayload) {
+        Write-Host "[INFO] Downloading payload manifest: $ManifestUrl"
         try {
-            Write-Host "[INFO] Downloading payload hash manifest: $HashManifestUrl"
-            Download-File -Url $HashManifestUrl -Destination $hashManifestPath
+            Download-File -Url $ManifestUrl -Destination $manifestPath
         }
         catch {
-            Write-Host ("[WARN] Could not download hash manifest: " + $_)
+            Write-Host ("[FAIL] Failed to download payload manifest: " + $_)
+            exit 2
+        }
+
+        if ($HashManifestUrl) {
+            try {
+                Write-Host "[INFO] Downloading payload hash manifest: $HashManifestUrl"
+                Download-File -Url $HashManifestUrl -Destination $hashManifestPath
+            }
+            catch {
+                Write-Host ("[WARN] Could not download hash manifest: " + $_)
+            }
         }
     }
 }
@@ -433,7 +541,7 @@ if (-not $entries -or $entries.Count -lt 2) {
     exit 2
 }
 
-if (-not $LocalPayloadDir) {
+if (-not $LocalPayloadDir -and -not $usedBundlePayload) {
     foreach ($rel in $entries) {
         $url = "$PayloadBaseUrl/$rel"
         $dest = Join-Path $workDir $rel
@@ -537,9 +645,9 @@ if (-not $requiresEnrollment) {
 }
 
 Write-Host "[INFO] Invoking installer"
-& $installer @installerArgs
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[FAIL] Installer exited with code $LASTEXITCODE"
+$installerExitCode = Invoke-InstallerScript -InstallerPath $installer -InstallerArgs $installerArgs
+if ($installerExitCode -ne 0) {
+    Write-Host "[FAIL] Installer exited with code $installerExitCode"
     exit 4
 }
 

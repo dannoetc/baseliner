@@ -229,6 +229,20 @@ try {
         return ""
     }
 
+    function Resolve-Cargo {
+        $localCargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+        if (Test-Path -LiteralPath $localCargo) {
+            return $localCargo
+        }
+
+        $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+        if ($cargo) {
+            return $cargo.Path
+        }
+
+        return ""
+    }
+
     function Test-DotnetSdkAvailable([string]$DotnetExe) {
         if (-not $DotnetExe) {
             return $false
@@ -240,6 +254,16 @@ try {
         }
 
         return -not [string]::IsNullOrWhiteSpace(($sdks | Out-String).Trim())
+    }
+
+    function Copy-TrayAssets {
+        param([Parameter(Mandatory)][string]$DestinationDir)
+
+        $assetDir = Join-Path $DestinationDir "baseliner_assets"
+        New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+        Copy-Item -Force `
+            -LiteralPath (Join-Path $agentRoot "src\baseliner_agent\assets\tray_logo.png") `
+            -Destination (Join-Path $assetDir "tray_logo.png")
     }
 
     Ensure-BuildVenv -Py $py -VenvDir $venvDir -VenvPy $venvPy
@@ -262,13 +286,32 @@ try {
 
     $trayDir = Join-Path $agentRoot "dist\baseliner-tray"
     $trayExe = Join-Path $trayDir "baseliner-tray.exe"
+    $cargoExe = Resolve-Cargo
     $dotnetExe = Resolve-Dotnet
     if (Test-Path -LiteralPath $trayDir) {
         Remove-Item -Recurse -Force -LiteralPath $trayDir
     }
+    New-Item -ItemType Directory -Force -Path $trayDir | Out-Null
 
-    if (Test-DotnetSdkAvailable -DotnetExe $dotnetExe) {
-        Write-Host "[INFO] Building native tray companion with dotnet publish"
+    if ($cargoExe) {
+        $cargoTargetDir = Join-Path $agentRoot ".tmp\cargo-target\baseliner-tray"
+        Write-Host "[INFO] Building native tray companion with cargo build --release"
+        & $cargoExe build `
+            --release `
+            --manifest-path "desktop\baseliner-tray\Cargo.toml" `
+            --target-dir $cargoTargetDir
+        if ($LASTEXITCODE -ne 0) { throw "Native tray cargo build failed (exit $LASTEXITCODE)" }
+
+        $cargoTrayExe = Join-Path $cargoTargetDir "release\baseliner-tray.exe"
+        if (-not (Test-Path -LiteralPath $cargoTrayExe)) {
+            throw "Cargo build succeeded but expected tray exe missing: $cargoTrayExe"
+        }
+
+        Copy-Item -Force -LiteralPath $cargoTrayExe -Destination $trayExe
+        Copy-TrayAssets -DestinationDir $trayDir
+    }
+    elseif (Test-DotnetSdkAvailable -DotnetExe $dotnetExe) {
+        Write-Host "[WARN] Rust toolchain not found; falling back to dotnet publish"
         & $dotnetExe publish `
             "desktop\Baseliner.AgentTray\Baseliner.AgentTray.csproj" `
             -c Release `
@@ -281,7 +324,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Native tray publish failed (exit $LASTEXITCODE)" }
     }
     else {
-        Write-Host "[WARN] dotnet SDK not found; falling back to Python tray build"
+        Write-Host "[WARN] Rust toolchain and dotnet SDK not found; falling back to Python tray build"
         & $venvPy -m PyInstaller --noconfirm --clean packaging/baseliner-tray.spec
         if ($LASTEXITCODE -ne 0) { throw "Tray PyInstaller build failed (exit $LASTEXITCODE)" }
     }

@@ -4,7 +4,7 @@ This folder contains a pragmatic MVP packaging flow for the **Baseliner Windows 
 
 Goals:
 - Produce a self-contained agent binary (`baseliner-agent.exe`) via PyInstaller.
-- Produce a separate user-session tray binary (`baseliner-tray.exe`) with a preferred native `.NET 8` build and a Python fallback.
+- Produce a separate user-session tray binary (`baseliner-tray.exe`) with a preferred native Rust build, a `.NET 8` fallback, and a final Python fallback.
 - Provide install/uninstall PowerShell scripts suitable for:
   - RMM execution
   - Intune Win32 app install/uninstall command lines
@@ -25,8 +25,9 @@ Outputs (onedir build):
 Build behavior:
 
 - Service/runtime payload: always built with PyInstaller.
-- Tray payload: published from `agent\desktop\Baseliner.AgentTray` when a `.NET 8 SDK` is available.
-- If no SDK is present, `Build-Agent.ps1` falls back to the legacy Python tray build so packaging is still possible on older build hosts.
+- Tray payload: built from `agent\desktop\baseliner-tray` with `cargo` when a Rust toolchain is available.
+- If Rust is unavailable, `Build-Agent.ps1` falls back to `agent\desktop\Baseliner.AgentTray` when a `.NET 8 SDK` is present.
+- If neither native toolchain is present, packaging still falls back to the legacy Python tray build.
 
 ### Build + Bundle
 
@@ -205,4 +206,5 @@ PyInstaller prints a warning if you build as Administrator. Prefer running `Buil
 
 ### Native tray prerequisite
 
-To publish the preferred tray build, install a `.NET 8 SDK` on the build host. A runtime-only install is not sufficient.
+To publish the preferred tray build, install a Rust toolchain with `cargo` on the build host.
+If Rust is unavailable, a `.NET 8 SDK` still enables the older native fallback build.

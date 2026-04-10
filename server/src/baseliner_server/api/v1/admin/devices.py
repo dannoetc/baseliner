@@ -105,6 +105,7 @@ from baseliner_server.schemas.admin import (
     RotateDeviceTokenResponse,
     RotateEnrollTokenSecretResponse,
     RunDebugSummary,
+    ScheduleTokenRotationResponse,
 )
 from baseliner_server.schemas.admin_list import DevicesListResponse, DeviceSummary
 from baseliner_server.schemas.device_commands import (
@@ -129,6 +130,9 @@ from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_capabilities import (
     device_supported_resource_types,
     extract_policy_resource_types,
+)
+from baseliner_server.services.device_command_side_effects import (
+    sanitize_rotate_token_payload,
 )
 from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
@@ -1013,7 +1017,9 @@ def _command_to_record(
     output = _truncate_text(output, limit_bytes=truncate_bytes)
     error = _truncate_text(error, limit_bytes=truncate_bytes)
 
-    payload_obj = row.payload if isinstance(row.payload, dict) else {}
+    payload_obj = dict(row.payload) if isinstance(row.payload, dict) else {}
+    if row.type == DeviceCommandType.rotate_token:
+        payload_obj = sanitize_rotate_token_payload(payload_obj)
 
     return DeviceCommandRecord(
         id=row.id,
@@ -2363,6 +2369,98 @@ def rotate_device_token_admin(
         tenant_id=str(device.tenant_id),
         token=device_token,
         created_at=tok_row.created_at,
+    )
+
+
+@router.post(
+    "/admin/devices/{device_id}/schedule-token-rotation",
+    response_model=ScheduleTokenRotationResponse,
+)
+def schedule_device_token_rotation(
+    request: Request,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ScheduleTokenRotationResponse:
+    """Mint a new token and queue a rotate_token command for the device.
+
+    Unlike the immediate rotate-token endpoint, this keeps the old token active
+    until the agent acknowledges the command. The agent writes the new token to
+    DPAPI and acks with its old token; the server then revokes the old one.
+    The new token is returned once — store it securely.
+    """
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if device.status != DeviceStatus.active:
+        raise HTTPException(status_code=409, detail="Device is not active")
+
+    now = utcnow()
+
+    # Mint the new token without revoking anything yet.
+    new_token = secrets.token_urlsafe(32)
+    new_token_hash = hash_token(new_token)
+    new_tok = DeviceAuthToken(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        token_hash=new_token_hash,
+        created_at=now,
+    )
+    db.add(new_tok)
+    db.flush()
+
+    # Find the current active token (to revoke after the agent acks).
+    active_tok = db.scalar(
+        select(DeviceAuthToken)
+        .where(
+            DeviceAuthToken.device_id == device.id,
+            DeviceAuthToken.tenant_id == device.tenant_id,
+            DeviceAuthToken.revoked_at.is_(None),
+            DeviceAuthToken.id != new_tok.id,
+        )
+        .order_by(DeviceAuthToken.created_at.desc())
+    )
+
+    expires_at = now + timedelta(hours=24)
+    cmd = DeviceCommand(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        type=DeviceCommandType.rotate_token,
+        payload={
+            "new_token": new_token,
+            "new_token_id": str(new_tok.id),
+            "old_token_id": str(active_tok.id) if active_tok else None,
+        },
+        priority=10,
+        status=DeviceCommandStatus.pending,
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(cmd)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device.schedule_token_rotation",
+        target_type="device",
+        target_id=str(device.id),
+        data={"command_id": str(cmd.id)},
+    )
+
+    db.commit()
+
+    return ScheduleTokenRotationResponse(
+        device_id=str(device.id),
+        tenant_id=str(device.tenant_id),
+        token=new_token,
+        command_id=str(cmd.id),
+        expires_at=expires_at,
     )
 
 

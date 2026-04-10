@@ -2,6 +2,10 @@
 
 The Windows agent ships with a user-session desktop companion, `baseliner-tray.exe`.
 
+Current implementation note:
+- The primary tray client is a native Rust/Win32 executable.
+- Packaging can still fall back to the older `.NET` desktop client, or finally to the legacy Python tray, on hosts without the preferred toolchain.
+
 ## What it does
 
 - Shows a tray icon with current device health.

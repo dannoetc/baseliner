@@ -179,6 +179,7 @@ class DeviceCommandType(str, enum.Enum):
     run_library_script = "run_library_script"
     agent_update = "agent_update"
     force_full_sweep = "force_full_sweep"
+    rotate_token = "rotate_token"
 
 
 class DeviceCommandStatus(str, enum.Enum):

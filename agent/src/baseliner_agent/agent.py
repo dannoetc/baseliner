@@ -413,6 +413,7 @@ def _apply_resource_transitions(
     )
     now = utcnow_iso()
     transitions: dict[str, int] = {}
+    seen_keys: set[str] = set()
 
     for item in items:
         rtype = str(item.get("resource_type") or "").strip()
@@ -451,6 +452,8 @@ def _apply_resource_transitions(
                 "reason_codes": confidence.get("reasons")
                 if isinstance(confidence.get("reasons"), list)
                 else [],
+                "observed_before": detect.get("result") if detect else None,
+                "observed_after": validate.get("result") if validate else None,
             }
             evidence["transition"] = transition
             item["evidence"] = evidence
@@ -471,6 +474,7 @@ def _apply_resource_transitions(
                     }
                 )
 
+            seen_keys.add(key)
             index[key] = {
                 "resource_type": item.get("resource_type"),
                 "resource_id": item.get("resource_id"),
@@ -488,6 +492,7 @@ def _apply_resource_transitions(
             if not rid:
                 continue
             key = f"{rtype}:{rid}"
+            seen_keys.add(key)
 
             evidence = _as_dict(item.get("evidence"))
             detect = _as_dict(evidence.get("detect"))
@@ -529,6 +534,8 @@ def _apply_resource_transitions(
                 "event_type": event_type,
                 "compliant_after": compliant_after,
                 "changed_by_agent": changed_by_agent,
+                "observed_before": detect.get("result") if detect else None,
+                "observed_after": validate.get("result") if validate else None,
             }
             evidence["transition"] = transition
             item["evidence"] = evidence
@@ -556,6 +563,12 @@ def _apply_resource_transitions(
                 "fingerprint": to_fingerprint,
                 "last_seen_at": now,
             }
+
+    # Prune state index entries for resources no longer in the current policy.
+    # This prevents unbounded growth when resources are removed from policy.
+    stale_keys = set(index.keys()) - seen_keys
+    for k in stale_keys:
+        del index[k]
 
     # Keep state bounded by recency.
     if len(index) > _RESOURCE_STATE_MAX_ENTRIES:

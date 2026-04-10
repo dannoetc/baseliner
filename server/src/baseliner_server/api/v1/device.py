@@ -17,6 +17,7 @@ from baseliner_server.db.models import (
     Device,
     DeviceCommand,
     DeviceCommandStatus,
+    DeviceCommandType,
     LogEvent,
     Run,
     RunItem,
@@ -50,6 +51,9 @@ from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance_controls import resolve_run_item_controls
 from baseliner_server.services.device_capabilities import canonicalize_resource_types
 from baseliner_server.services.device_commands import append_command_event, command_progress_state
+from baseliner_server.services.device_command_side_effects import (
+    apply_rotate_token_terminal_side_effect,
+)
 from baseliner_server.services.policy_cache import (
     PolicyCacheKey,
     policy_snapshot_cache,
@@ -1072,6 +1076,11 @@ def complete_command(
         sync_update_offers_from_command(db, row=row)
     except Exception:
         logger.exception("Failed to sync update offers from command %s", row.id)
+
+    # Token rotation side effect: on success revoke old token; on failure revoke
+    # the minted-but-undelivered new token so it doesn't accumulate as dead weight.
+    if row.type == DeviceCommandType.rotate_token:
+        apply_rotate_token_terminal_side_effect(db, row=row, status=status_in, now=now)
 
     db.commit()
 
