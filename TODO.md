@@ -45,6 +45,16 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Extend tenant release/sync coverage to `agent-rollout-worker`
+  - Scope:
+    - Update the control-plane tenant release/sync path so `agent-rollout-worker` is updated alongside `api`, `ui`, and `integration-worker`.
+    - Add rollout verification that fails when `agent-rollout-worker` remains on an older API image after a reported successful sync.
+    - Document manual recovery for tenants already drifting on the rollout-worker path.
+  - Acceptance:
+    - A standard tenant release updates `agent-rollout-worker` without manual `kubectl set image`.
+    - Release verification fails closed if the rollout-worker image does not match the requested API release.
+    - `agent_update` rollout payloads use the latest server contract immediately after a successful tenant release.
+
 - [ ] Make control-plane release/sync automation fail closed and document operator recovery
   - Scope:
     - Patch `scripts/release_instance_images.sh` to fail on non-2xx responses from control-plane rollout/sync API calls.
@@ -517,6 +527,9 @@ Backlog for deferred engineering follow-ups.
     - 2026-03-30: DB Check rollout and live verification passed on `/ops/operations`; the onboarding block is visible on tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` with the expected `Open Software Library` handoff.
     - 2026-03-30: `OperationsPanel` now includes stronger coverage metrics ahead of the grouped table, quantifying policy-managed share, library-backed share, and ad hoc exposure with percentages plus offer/device footprint.
     - 2026-03-30: DB Check rollout and live verification passed for the coverage-metrics slice on `/ops/operations`; the current tenant read is `0% policy managed`, `100% library backed`, and `0% ad hoc exposure` across `7` grouped applications.
+    - 2026-04-10: `/ops/operations` now treats grouped application triage as the primary workflow, trims the old coverage-metric card stack, and collapses raw offers behind a bounded evidence table so the page reads as live action first and raw proof second.
+    - 2026-04-10: admin update offers now return `device_hostname`, and the Operations raw evidence table uses hostname-first device labels with a short device id fallback.
+    - 2026-04-10: grouped applications, onboarding suggestions, and raw winget offers now share one in-place policy modal that can capture a Software Library item, create a new policy, or append the item to an existing policy.
     - Next approved execution order: improve suggestion priority rules beyond the current grouped-table heuristic.
   - Acceptance:
     - operators can tell at a glance whether an application is governed by Baseliner policy
@@ -532,6 +545,7 @@ Backlog for deferred engineering follow-ups.
   - Progress:
     - 2026-03-30: first onboarding suggestions are now live on the routed operations surface, but they still use the current grouped-table heuristic rather than longer-lived recurrence/priority signals.
     - 2026-03-30: stronger fleet coverage metrics are now in place on the same routed surface, so the next approved execution order is returning here for better suggestion priority rules.
+    - 2026-04-10: onboarding suggestions can now complete the full policy-first ownership path from Operations, including capture-to-library for ad hoc offers and add-to-existing-policy for library-backed matches.
   - Acceptance:
     - operators can convert an update offer into a managed software policy when a matching library item exists
     - operators get an explicit add-to-library/validate suggestion when no safe library match exists

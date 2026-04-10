@@ -35,7 +35,8 @@
 - [ ] Software definitions versioned and published.
 - [ ] Script definitions versioned and published.
 - [ ] At least one remediation playbook binding validated.
-- [ ] Update automation schedule reviewed in `Ops > Workflows` or `Ops > Operations`.
+- [ ] Update automation schedule reviewed in `Ops > Workflows`.
+- [ ] At least one detected software offer reviewed in `Ops > Operations` and either captured to Software Library or attached to policy.
 
 ## Integrations and governance
 

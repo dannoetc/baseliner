@@ -29,6 +29,7 @@ from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_cache import PolicyCacheKey, policy_snapshot_cache
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.updates import (
+    build_tenant_policy_winget_lookup,
     build_library_winget_lookup,
     enrich_offer_record,
     enqueue_update_command,
@@ -66,12 +67,15 @@ def _approval_record(row: UpdateApproval) -> UpdateApprovalRecord:
 def _offer_record(
     row: DeviceUpdateOffer,
     enrichment: dict | None = None,
+    *,
+    device_hostname: str | None = None,
 ) -> DeviceUpdateOfferRecord:
     extra = enrichment or {}
     return DeviceUpdateOfferRecord(
         id=str(row.id),
         tenant_id=str(row.tenant_id),
         device_id=str(row.device_id),
+        device_hostname=device_hostname,
         source=row.source,
         update_key=row.update_key,
         title=row.title,
@@ -187,11 +191,17 @@ def list_update_offers(
             )
         ).all()
     )
+    device_ids = {row.device_id for row in rows}
+    device_hostnames = {
+        row.id: row.hostname
+        for row in db.scalars(select(Device).where(Device.id.in_(list(device_ids)))).all()
+        if device_ids
+    }
 
     now = utcnow()
     library_lookup = build_library_winget_lookup(db, tenant_id=tenant.id)
 
-    # Resolve policy-managed winget ids only for device-scoped calls.
+    # Resolve policy-defined winget ids for either the selected device or the active tenant policy set.
     policy_winget_ids: dict | None = None
     if device_id is not None:
         device = db.get(Device, device_id)
@@ -206,6 +216,12 @@ def list_update_offers(
                 snap = compile_effective_policy(db, device)
                 policy_snapshot_cache.put(cache_key, snap)
             policy_winget_ids = extract_policy_winget_ids(snap.policy)
+    else:
+        policy_winget_ids = build_tenant_policy_winget_lookup(
+            db,
+            tenant_id=tenant.id,
+            library_lookup=library_lookup,
+        )
 
     return [
         _offer_record(
@@ -216,6 +232,7 @@ def list_update_offers(
                 library_lookup=library_lookup,
                 policy_winget_ids=policy_winget_ids,
             ),
+            device_hostname=device_hostnames.get(row.device_id),
         )
         for row in rows
     ]

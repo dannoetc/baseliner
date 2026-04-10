@@ -186,6 +186,12 @@ def _apply_software(db: Session, software_items: list[dict[str, Any]]) -> FeedSy
         item_id = _parse_uuid(payload.get("id"), label="software item id")
         if not item_id:
             raise ValueError("software item id missing")
+        source_type = SoftwareSourceType(payload.get("source_type") or "winget")
+        winget_source = payload.get("winget_source")
+        if source_type == SoftwareSourceType.winget:
+            winget_source = str(winget_source or "").strip() or "winget"
+        else:
+            winget_source = None
         item = db.get(SoftwareLibraryItem, item_id)
         if item is not None and item.scope != SoftwareLibraryScope.global_:
             logger.warning("skipping software id=%s due to local scope", item_id)
@@ -200,9 +206,9 @@ def _apply_software(db: Session, software_items: list[dict[str, Any]]) -> FeedSy
                 description=payload.get("description"),
                 category=payload.get("category"),
                 support_tier=SoftwareLibrarySupportTier(payload.get("support_tier") or "supported"),
-                source_type=SoftwareSourceType(payload.get("source_type") or "winget"),
+                source_type=source_type,
                 winget_id=payload.get("winget_id"),
-                winget_source=payload.get("winget_source"),
+                winget_source=winget_source,
                 winget_version=payload.get("winget_version"),
                 pre_install_script_id=_parse_optional_uuid(payload.get("pre_install_script_id")),
                 post_install_script_id=_parse_optional_uuid(payload.get("post_install_script_id")),
@@ -227,9 +233,9 @@ def _apply_software(db: Session, software_items: list[dict[str, Any]]) -> FeedSy
             item.support_tier = SoftwareLibrarySupportTier(
                 payload.get("support_tier") or "supported"
             )
-            item.source_type = SoftwareSourceType(payload.get("source_type") or "winget")
+            item.source_type = source_type
             item.winget_id = payload.get("winget_id")
-            item.winget_source = payload.get("winget_source")
+            item.winget_source = winget_source
             item.winget_version = payload.get("winget_version")
             item.pre_install_script_id = _parse_optional_uuid(payload.get("pre_install_script_id"))
             item.post_install_script_id = _parse_optional_uuid(

@@ -8,9 +8,9 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from baseliner_server.core.config import settings
 from baseliner_server.db.models import (
@@ -23,6 +23,7 @@ from baseliner_server.db.models import (
     Run,
     RunItem,
     RunKind,
+    Tenant,
 )
 from baseliner_server.schemas.compliance_reports import (
     ComplianceReportExportListItem,
@@ -112,6 +113,143 @@ def _scope_key(
     )
 
 
+def _window_scope_filters(
+    *,
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID | None,
+    baseline_pack_id: uuid.UUID | None,
+    framework: str,
+    control_id: str,
+    resource_type: str,
+    resource_id: str,
+) -> list[Any]:
+    filters: list[Any] = [
+        ExposureWindow.tenant_id == tenant_id,
+        ExposureWindow.framework == framework,
+        ExposureWindow.control_id == control_id,
+        ExposureWindow.resource_type == resource_type,
+        ExposureWindow.resource_id == resource_id,
+    ]
+    if device_id is None:
+        filters.append(ExposureWindow.device_id.is_(None))
+    else:
+        filters.append(ExposureWindow.device_id == device_id)
+    if baseline_pack_id is None:
+        filters.append(ExposureWindow.baseline_pack_id.is_(None))
+    else:
+        filters.append(ExposureWindow.baseline_pack_id == baseline_pack_id)
+    return filters
+
+
+def _same_run_closure_started_at(run: Run, item: RunItem, event_at: datetime) -> datetime:
+    return _normalize_dt(item.started_at or run.started_at or event_at)
+
+
+def _ensure_closed_window_for_proof_record(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    record: ProofRecord,
+    first_noncompliant_at: datetime,
+) -> tuple[ExposureWindow | None, bool]:
+    pre_state = dict(record.pre_state_json or {})
+    post_state = dict(record.post_state_json or {})
+    if record.status != ProofRecordStatus.remediated:
+        return None, False
+    if pre_state.get("compliant") is not False or post_state.get("compliant") is not True:
+        return None, False
+
+    scope_filters = _window_scope_filters(
+        tenant_id=tenant_id,
+        device_id=record.device_id,
+        baseline_pack_id=record.baseline_pack_id,
+        framework=record.framework,
+        control_id=record.control_id,
+        resource_type=record.resource_type,
+        resource_id=record.resource_id,
+    )
+    existing = db.scalar(
+        select(ExposureWindow).where(
+            *scope_filters,
+            or_(
+                ExposureWindow.latest_proof_record_id == record.id,
+                and_(
+                    ExposureWindow.first_noncompliant_at == first_noncompliant_at,
+                    ExposureWindow.remediated_at == record.event_at,
+                ),
+            ),
+        )
+    )
+    if existing is not None:
+        return existing, False
+
+    event_at = _normalize_dt(record.event_at)
+    window = ExposureWindow(
+        tenant_id=tenant_id,
+        device_id=record.device_id,
+        device_key=record.device_key,
+        hostname=record.hostname,
+        baseline_pack_id=record.baseline_pack_id,
+        baseline_pack_name=record.baseline_pack_name,
+        framework=record.framework,
+        control_id=record.control_id,
+        control_title=record.control_title,
+        severity=record.severity,
+        resource_type=record.resource_type,
+        resource_id=record.resource_id,
+        status=ExposureWindowStatus.remediated,
+        first_noncompliant_at=first_noncompliant_at,
+        last_noncompliant_at=event_at,
+        remediated_at=event_at,
+        exposure_duration_seconds=max(
+            0,
+            int((event_at - first_noncompliant_at).total_seconds()),
+        ),
+        latest_proof_record_id=record.id,
+        latest_status=record.status.value,
+    )
+    try:
+        with db.begin_nested():
+            db.add(window)
+            db.flush()
+    except IntegrityError:
+        existing = db.scalar(
+            select(ExposureWindow).where(
+                *scope_filters,
+                ExposureWindow.latest_proof_record_id == record.id,
+            )
+        )
+        return existing, False
+    return window, True
+
+
+def _backfill_same_run_closed_windows(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID | None,
+) -> int:
+    stmt = select(ProofRecord).where(
+        ProofRecord.tenant_id == tenant_id,
+        ProofRecord.status == ProofRecordStatus.remediated,
+    )
+    if baseline_pack_id is not None:
+        stmt = stmt.where(ProofRecord.baseline_pack_id == baseline_pack_id)
+
+    created = 0
+    for record in db.scalars(stmt.order_by(ProofRecord.event_at.asc(), ProofRecord.id.asc())).all():
+        first_noncompliant_at = _normalize_dt(record.source_run_started_at or record.event_at)
+        _window, window_created = _ensure_closed_window_for_proof_record(
+            db,
+            tenant_id=tenant_id,
+            record=record,
+            first_noncompliant_at=first_noncompliant_at,
+        )
+        if window_created:
+            created += 1
+    return created
+
+
 def _build_links(tenant_id: uuid.UUID, record: ProofRecord) -> dict[str, Any]:
     run_id = str(record.source_run_id) if record.source_run_id else None
     return {
@@ -138,6 +276,30 @@ def _load_existing_proof_record(
             ProofRecord.control_id == control_id,
         )
     )
+
+
+def _lock_materialization_scope(db: Session, *, tenant_id: uuid.UUID) -> None:
+    db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update()).first()
+
+
+def _latest_materialized_event_at(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID | None,
+) -> datetime | None:
+    if baseline_pack_id is None:
+        return None
+    return db.scalar(
+        select(func.max(ProofRecord.event_at)).where(
+            ProofRecord.tenant_id == tenant_id,
+            ProofRecord.baseline_pack_id == baseline_pack_id,
+        )
+    )
+
+
+def _run_item_event_expr() -> Any:
+    return func.coalesce(RunItem.ended_at, Run.ended_at, RunItem.started_at, Run.started_at)
 
 
 def _load_open_window(
@@ -218,14 +380,39 @@ def materialize_proof_of_control(
     tenant_id: uuid.UUID,
     baseline_pack_id: uuid.UUID | None = None,
 ) -> int:
-    existing_keys = {
-        (
-            str(row.source_run_item_id) if row.source_run_item_id else "",
-            row.framework,
-            row.control_id,
-        )
-        for row in db.scalars(select(ProofRecord).where(ProofRecord.tenant_id == tenant_id)).all()
-    }
+    _lock_materialization_scope(db, tenant_id=tenant_id)
+    backfilled = _backfill_same_run_closed_windows(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+    )
+    latest_event_at = _latest_materialized_event_at(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+    )
+    existing_keys: set[tuple[str, str, str]] = set()
+    if latest_event_at is None:
+        existing_proof_stmt = select(
+            ProofRecord.source_run_item_id,
+            ProofRecord.framework,
+            ProofRecord.control_id,
+        ).where(ProofRecord.tenant_id == tenant_id)
+        if baseline_pack_id is not None:
+            existing_proof_stmt = existing_proof_stmt.where(
+                ProofRecord.baseline_pack_id == baseline_pack_id
+            )
+        existing_keys = {
+            (str(source_run_item_id) if source_run_item_id else "", framework, control_id)
+            for source_run_item_id, framework, control_id in db.execute(existing_proof_stmt).all()
+        }
+
+    open_window_stmt = select(ExposureWindow).where(
+        ExposureWindow.tenant_id == tenant_id,
+        ExposureWindow.status == ExposureWindowStatus.open,
+    )
+    if baseline_pack_id is not None:
+        open_window_stmt = open_window_stmt.where(ExposureWindow.baseline_pack_id == baseline_pack_id)
     open_windows = {
         _scope_key(
             device_id=row.device_id,
@@ -235,16 +422,13 @@ def materialize_proof_of_control(
             resource_type=row.resource_type,
             resource_id=row.resource_id,
         ): row
-        for row in db.scalars(
-            select(ExposureWindow).where(
-                ExposureWindow.tenant_id == tenant_id,
-                ExposureWindow.status == ExposureWindowStatus.open,
-            )
-        ).all()
+        for row in db.scalars(open_window_stmt).all()
     }
 
+    event_at_expr = _run_item_event_expr()
     stmt = (
         select(Run, RunItem)
+        .options(joinedload(Run.device))
         .join(RunItem, RunItem.run_id == Run.id)
         .where(
             Run.tenant_id == tenant_id,
@@ -253,9 +437,15 @@ def materialize_proof_of_control(
         )
         .order_by(Run.started_at.asc(), RunItem.ordinal.asc(), RunItem.id.asc())
     )
+    if baseline_pack_id is not None:
+        stmt = stmt.where(Run.policy_snapshot["policy_id"].as_string() == str(baseline_pack_id))
+    if latest_event_at is not None:
+        stmt = stmt.where(event_at_expr > latest_event_at)
+    stmt = stmt.execution_options(yield_per=200)
 
     created = 0
-    for run, item in db.execute(stmt).all():
+    mutated = backfilled > 0
+    for run, item in db.execute(stmt):
         policy_snapshot = run.policy_snapshot if isinstance(run.policy_snapshot, dict) else {}
         run_baseline_pack_id = _parse_uuid(policy_snapshot.get("policy_id"))
         if baseline_pack_id is not None and run_baseline_pack_id != baseline_pack_id:
@@ -342,6 +532,7 @@ def materialize_proof_of_control(
             else:
                 existing_keys.add(record_key)
                 created += 1
+                mutated = True
 
             if status == ProofRecordStatus.noncompliant:
                 if open_window is None:
@@ -374,6 +565,7 @@ def materialize_proof_of_control(
                         if open_window is None:
                             raise
                     open_windows[scope] = open_window
+                    mutated = True
                 else:
                     open_window.last_noncompliant_at = event_at
                     open_window.latest_proof_record_id = record.id
@@ -385,6 +577,7 @@ def materialize_proof_of_control(
                         getattr(run.device, "hostname", None) or open_window.hostname
                     )
                     db.add(open_window)
+                    mutated = True
             elif open_window is not None:
                 open_window.status = ExposureWindowStatus.remediated
                 open_window.remediated_at = event_at
@@ -400,8 +593,19 @@ def materialize_proof_of_control(
                 open_window.latest_status = status.value
                 db.add(open_window)
                 open_windows.pop(scope, None)
+                mutated = True
+            elif status == ProofRecordStatus.remediated:
+                first_noncompliant_at = _same_run_closure_started_at(run, item, event_at)
+                _window, window_created = _ensure_closed_window_for_proof_record(
+                    db,
+                    tenant_id=tenant_id,
+                    record=record,
+                    first_noncompliant_at=first_noncompliant_at,
+                )
+                if window_created:
+                    mutated = True
 
-    if created:
+    if mutated:
         db.commit()
     return created
 

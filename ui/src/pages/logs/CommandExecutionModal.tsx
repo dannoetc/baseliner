@@ -47,13 +47,41 @@ type Props = {
 type ParsedCommandOutput = {
   exit_code?: number | string
   stdout?: string
+  stdout_tail?: string
+  stdout_truncated?: boolean
   stderr?: string
+  stderr_tail?: string
+  stderr_truncated?: boolean
   engine?: string
+  download_url?: string
+  sha256?: string
+  cached_path?: string
+  install_args?: unknown
+  update_transcript_path?: string
+  installer_transcript_path?: string
   [key: string]: unknown
+}
+
+type AgentUpdateEvidence = {
+  cachedPath: string | null
+  downloadUrl: string | null
+  sha256: string | null
+  installArgs: string[]
+  transcriptPath: string | null
+  installerTranscriptPath: string | null
+  failureTail: string[]
+  stdoutTail: string[]
+  readableStderr: string
+  outputLikelyTruncated: boolean
 }
 
 const ACTIVE_STATUSES = new Set(['pending', 'leased', 'running', 'in_progress'])
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'canceled', 'expired'])
+const ANSI_RE = /\u001b\[[0-9;]*[A-Za-z]/g
+const SPINNER_LINE_RE = /^\s*[-\\|/]\s*$/
+const PROGRESS_HINT_RE = /MB\s*\/\s*MB|KB\s*\/\s*MB|KB\s*\/\s*KB/i
+const BLOCK_CHARS_RE = /[█▓▒░]+/
+const GARBLED_BLOCK_RE = /(?:Γû[êÆ]){3,}/i
 
 function statusColor(status?: string | null) {
   const s = String(status ?? '').toLowerCase()
@@ -131,6 +159,144 @@ function isTerminalStatus(status?: string | null): boolean {
   return TERMINAL_STATUSES.has(String(status ?? '').toLowerCase())
 }
 
+function parseCommandOutput(raw?: string | null): ParsedCommandOutput | null {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as ParsedCommandOutput
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function decodeCliXmlEscapes(value: string): string {
+  return value
+    .replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16)
+      return Number.isNaN(code) ? '' : String.fromCharCode(code)
+    })
+    .replace(ANSI_RE, '')
+}
+
+function stripWingetProgressNoise(text?: string | null): string {
+  const raw = String(text ?? '')
+  if (!raw) return ''
+
+  const lines = raw.replace(ANSI_RE, '').split(/\r?\n/g)
+  const cleaned: string[] = []
+  for (const entry of lines) {
+    const line = entry.replace(/\s+$/g, '')
+    if (!line) {
+      cleaned.push('')
+      continue
+    }
+    if (SPINNER_LINE_RE.test(line)) continue
+    if (PROGRESS_HINT_RE.test(line) && (BLOCK_CHARS_RE.test(line) || GARBLED_BLOCK_RE.test(line))) {
+      continue
+    }
+    if ((BLOCK_CHARS_RE.test(line) || GARBLED_BLOCK_RE.test(line)) && line.length > 40) {
+      continue
+    }
+    cleaned.push(line)
+  }
+
+  const collapsed: string[] = []
+  for (const line of cleaned) {
+    if (line === '' && collapsed.at(-1) === '') continue
+    collapsed.push(line)
+  }
+  return collapsed.join('\n').trim()
+}
+
+function extractReadableLog(text?: string | null): string {
+  const raw = String(text ?? '')
+  if (!raw) return ''
+  if (!raw.includes('#< CLIXML')) {
+    return stripWingetProgressNoise(raw)
+  }
+
+  const xmlBody = raw.replace(/^#<\s*CLIXML\s*/m, '')
+  try {
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(xmlBody, 'application/xml')
+    const messageNodes = Array.from(doc.getElementsByTagName('S'))
+      .map((node) => decodeCliXmlEscapes(node.textContent ?? '').trim())
+      .filter(Boolean)
+    if (messageNodes.length > 0) {
+      return stripWingetProgressNoise(messageNodes.join('\n'))
+    }
+  } catch {
+    // Fall back to raw text below.
+  }
+  return stripWingetProgressNoise(decodeCliXmlEscapes(raw))
+}
+
+function summarizeLogTail(text: string, maxLines: number = 8): string[] {
+  const lines = extractReadableLog(text)
+    .split(/\r?\n/g)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+
+  if (!lines.length) return []
+  const deduped: string[] = []
+  for (const line of lines) {
+    if (deduped[deduped.length - 1] !== line) {
+      deduped.push(line)
+    }
+  }
+  return deduped.slice(-Math.max(1, maxLines))
+}
+
+function coerceStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map((entry) => String(entry)).filter(Boolean)
+}
+
+function buildAgentUpdateEvidence(
+  command: NonNullable<ReturnType<typeof parseCommandOutput>> | null,
+  rawOutput: string | null | undefined,
+): AgentUpdateEvidence | null {
+  if (!command) return null
+  const readableStderr = extractReadableLog(command.stderr)
+  const readableStdout = extractReadableLog(command.stdout)
+  const transcriptPath =
+    (typeof command.update_transcript_path === 'string' && command.update_transcript_path) ||
+    summarizeLogTail(readableStderr, 20).find((line) => line.includes('Update transcript:'))?.split('Update transcript:').at(1)?.trim() ||
+    null
+  const installerTranscriptPath =
+    (typeof command.installer_transcript_path === 'string' && command.installer_transcript_path) ||
+    summarizeLogTail(readableStderr, 20).find((line) => line.includes('Installer transcript:'))?.split('Installer transcript:').at(1)?.trim() ||
+    null
+  const failureSource =
+    (typeof command.stderr_tail === 'string' && command.stderr_tail) ||
+    readableStderr ||
+    (typeof command.stderr === 'string' ? command.stderr : '')
+  const stdoutSource =
+    (typeof command.stdout_tail === 'string' && command.stdout_tail) ||
+    readableStdout ||
+    (typeof command.stdout === 'string' ? command.stdout : '')
+
+  return {
+    cachedPath: typeof command.cached_path === 'string' ? command.cached_path : null,
+    downloadUrl: typeof command.download_url === 'string' ? command.download_url : null,
+    sha256: typeof command.sha256 === 'string' ? command.sha256 : null,
+    installArgs: coerceStringList(command.install_args),
+    transcriptPath,
+    installerTranscriptPath,
+    failureTail: summarizeLogTail(failureSource, 8),
+    stdoutTail: summarizeLogTail(stdoutSource, 5),
+    readableStderr,
+    outputLikelyTruncated:
+      Boolean(command.stderr_truncated) ||
+      Boolean(command.stdout_truncated) ||
+      String(rawOutput ?? '').length >= 64 * 1024,
+  }
+}
+
 export default function CommandExecutionModal({
   opened,
   onClose,
@@ -181,18 +347,13 @@ export default function CommandExecutionModal({
   const recentEvents = useMemo(() => [...events].slice(-8), [events])
 
   const parsedOutput = useMemo(() => {
-    const raw = command?.output ?? ''
-    if (!raw) return null
-    try {
-      const parsed = JSON.parse(raw)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as ParsedCommandOutput
-      }
-    } catch {
-      return null
-    }
-    return null
+    return parseCommandOutput(command?.output)
   }, [command?.output])
+
+  const agentUpdateEvidence = useMemo(() => {
+    if (command?.type !== 'agent_update' || !parsedOutput) return null
+    return buildAgentUpdateEvidence(parsedOutput, command.output)
+  }, [command?.output, command?.type, parsedOutput])
 
   const selectedEvent = useMemo(
     () => events.find((event) => event.id === selectedEventId) ?? events.at(-1) ?? null,
@@ -536,11 +697,103 @@ export default function CommandExecutionModal({
             </Card>
           </SimpleGrid>
 
-          <Tabs defaultValue="output">
+          <Tabs defaultValue={agentUpdateEvidence ? 'upgrade' : 'output'}>
             <Tabs.List className={modalClasses.tabsList}>
+              {agentUpdateEvidence ? <Tabs.Tab value="upgrade">Upgrade run</Tabs.Tab> : null}
               <Tabs.Tab value="output">Endpoint output</Tabs.Tab>
               <Tabs.Tab value="raw">Raw payloads</Tabs.Tab>
             </Tabs.List>
+
+            {agentUpdateEvidence ? (
+              <Tabs.Panel value="upgrade" pt="md">
+                <Stack gap="sm">
+                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                    <div className={`${modalClasses.summaryTile} ${classes.summaryGrid}`}>
+                      <Text className={modalClasses.summaryLabel}>Script hash</Text>
+                      <Text className={modalClasses.summaryValue}>{agentUpdateEvidence.sha256 ?? '—'}</Text>
+                    </div>
+                    <div className={`${modalClasses.summaryTile} ${classes.summaryGrid}`}>
+                      <Text className={modalClasses.summaryLabel}>Transcript</Text>
+                      <Text className={modalClasses.summaryValue}>
+                        {agentUpdateEvidence.transcriptPath ?? 'Not reported'}
+                      </Text>
+                    </div>
+                    <div className={`${modalClasses.summaryTile} ${classes.summaryGrid}`}>
+                      <Text className={modalClasses.summaryLabel}>Installer mode</Text>
+                      <Text className={modalClasses.summaryValue}>
+                        {agentUpdateEvidence.installArgs.includes('-SkipEnroll')
+                          ? 'Upgrade only'
+                          : agentUpdateEvidence.installArgs.includes('-ReEnroll')
+                            ? 'Re-enroll'
+                            : 'Bootstrap'}
+                      </Text>
+                    </div>
+                  </SimpleGrid>
+
+                  {agentUpdateEvidence.outputLikelyTruncated ? (
+                    <div className={classes.evidenceNotice}>
+                      <Text fw={600} size="sm">
+                        Stored endpoint output was truncated.
+                      </Text>
+                      <Text size="sm" c="dimmed">
+                        This command hit the current agent output cap, so the raw payload may be missing the final lines. Use the transcript path below on the device for the full run log.
+                      </Text>
+                    </div>
+                  ) : null}
+
+                  <div className={classes.evidencePanel}>
+                    <Text fw={600} size="sm">
+                      Failure tail
+                    </Text>
+                    {agentUpdateEvidence.failureTail.length > 0 ? (
+                      <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>
+                        {agentUpdateEvidence.failureTail.join('\n')}
+                      </pre>
+                    ) : (
+                      <Text size="sm" c="dimmed">
+                        No structured failure tail was captured.
+                      </Text>
+                    )}
+                  </div>
+
+                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                    <div className={classes.evidencePanel}>
+                      <Text fw={600} size="sm">
+                        Install arguments
+                      </Text>
+                      <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>
+                        {agentUpdateEvidence.installArgs.length > 0
+                          ? agentUpdateEvidence.installArgs.join(' ')
+                          : '—'}
+                      </pre>
+                    </div>
+                    <div className={classes.evidencePanel}>
+                      <Text fw={600} size="sm">
+                        Artifact details
+                      </Text>
+                      <Stack gap={4} mt={6}>
+                        <Text size="sm">Download: {agentUpdateEvidence.downloadUrl ?? '—'}</Text>
+                        <Text size="sm">Cached path: {agentUpdateEvidence.cachedPath ?? '—'}</Text>
+                        <Text size="sm">
+                          Installer transcript: {agentUpdateEvidence.installerTranscriptPath ?? 'Not reported'}
+                        </Text>
+                      </Stack>
+                    </div>
+                  </SimpleGrid>
+
+                  <div className={classes.evidencePanel}>
+                    <Text fw={600} size="sm">
+                      Readable stderr
+                    </Text>
+                    <Spoiler maxHeight={180} showLabel="Show readable stderr" hideLabel="Hide readable stderr">
+                      <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>
+                        {agentUpdateEvidence.readableStderr || '—'}
+                      </pre>
+                    </Spoiler>
+                  </div>
+                </Stack>
+              </Tabs.Panel>
+            ) : null}
 
             <Tabs.Panel value="output" pt="md">
               <Stack gap="sm">
@@ -565,7 +818,9 @@ export default function CommandExecutionModal({
                   stdout
                 </Text>
                 <Spoiler maxHeight={120} showLabel="Show stdout" hideLabel="Hide stdout">
-                  <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>{String(parsedOutput?.stdout ?? '—')}</pre>
+                  <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>
+                    {extractReadableLog(String(parsedOutput?.stdout ?? '—'))}
+                  </pre>
                 </Spoiler>
 
                 <Text fw={600} size="sm">
@@ -573,7 +828,7 @@ export default function CommandExecutionModal({
                 </Text>
                 <Spoiler maxHeight={120} showLabel="Show stderr" hideLabel="Hide stderr">
                   <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>
-                    {String(parsedOutput?.stderr ?? command.error ?? '—')}
+                    {extractReadableLog(String(parsedOutput?.stderr ?? command.error ?? '—'))}
                   </pre>
                 </Spoiler>
               </Stack>

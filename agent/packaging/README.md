@@ -150,10 +150,17 @@ pwsh -File .\scripts\smoke-agent-update.ps1 -ServerUrl https://server.example
 The updater now supports:
 
 - deterministic update transcripts under `C:\\ProgramData\\Baseliner\\logs\\update-<timestamp>.log`
+- deferred service-hosted updates via a one-shot SYSTEM scheduled task so the updater can finish before the running `baseliner-agent.exe` is replaced
+- machine-wide payload staging under `C:\\ProgramData\\Baseliner\\updates\\<timestamp>` so deferred tasks do not depend on `%TEMP%`
 - local payload validation with `-LocalPayloadDir`
 - optional hash verification through `manifest.sha256`
 - bootstrap enrollment when `-EnrollToken` or `-BulkTokenId/-BulkSecret` are provided on a not-yet-enrolled device
 - fail-fast protection on fresh hosts when enrollment material is missing
+
+When the updater detects an already-installed `BaselinerAgent` service in upgrade mode, it now stages
+the payload and helper script under `C:\\ProgramData\\Baseliner\\updates\\<timestamp>`, runs the
+actual install through a short-lived scheduled task, and writes a helper transcript to
+`C:\\ProgramData\\Baseliner\\logs\\deferred-update-<timestamp>.log`.
 
 ## Repair
 

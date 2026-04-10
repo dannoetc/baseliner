@@ -9,8 +9,8 @@ const TITLES: Record<string, { title: string; description: string }> = {
   '/ops/access': { title: 'Access', description: 'Keys, tenant membership, and tenant-level identity controls.' },
   '/ops/enrollment': { title: 'Enrollment', description: 'Enroll token issuance and lifecycle controls.' },
   '/ops/audit': { title: 'Audit', description: 'Tenant audit stream and cross-tenant search.' },
-  '/ops/operations': { title: 'Operations', description: 'Immediate tenant and device intervention, live windows, and operational state.' },
-  '/ops/workflows': { title: 'Workflows', description: 'Recurring automation, update policy, and long-lived configuration.' },
+  '/ops/operations': { title: 'Operations', description: 'Immediate intervention, application triage, raw update evidence, and operational maintenance.' },
+  '/ops/workflows': { title: 'Workflows', description: 'Recurring automation, update approvals, schedules, and long-lived configuration.' },
   '/ops/settings': { title: 'Global Settings', description: 'Global identity and admin control-plane settings.' },
 }
 

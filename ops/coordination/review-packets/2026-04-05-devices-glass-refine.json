@@ -1,0 +1,110 @@
+wrote packet: ops/coordination/review-packets/2026-04-05-devices-glass-refine.json
+5-devices-glass-refine",
+  "kind": "ui_review",
+  "status": "reviewed_pending_design",
+  "component": "ui-device-pages",
+  "review_mode": "visual-refinement",
+  "task_manifest": "ops/coordination/tasks/2026-04-05-devices-glass-refine.yaml",
+  "owners": {
+    "prepared_by": "gemini",
+    "reviewers": [
+      "claude"
+    ]
+  },
+  "dates": {
+    "created": "2026-04-05",
+    "updated": "2026-04-05"
+  },
+  "artifacts": {
+    "packet_json": "ops/coordination/review-packets/2026-04-05-devices-glass-refine.json",
+    "status_snapshot": "docs/status/devices-glass-refine-2026-04-05.md"
+  },
+  "summary": {
+    "purpose": "Refine the \"glass card\" styling on the Devices page to reduce the \"yellow\" cast while staying within the olive/technical palette.",
+    "primary_users": [
+      "endpoint compliance operators"
+    ],
+    "why_now": "User reports the current glass card implementation looks \"sooooo yellow\" and wants to refine the colors to be more technical and less warm."
+  },
+  "scope": {
+    "in_scope": [
+      "ui/src/pages/DevicesPage.tsx",
+      "ui/src/pages/DevicesPage.module.css",
+      "ui/src/theme.ts"
+    ],
+    "out_of_scope": [
+      "broad layout changes",
+      "functional logic changes"
+    ]
+  },
+  "key_paths": {},
+  "inputs": {},
+  "verification": {},
+  "review_lenses": {},
+  "known_risks": [],
+  "reviewer_instructions": {
+    "output_template": "ops/coordination/review-results/UI_REVIEW_EXCHANGE_TEMPLATE.json",
+    "format": "json",
+    "principles": [
+      "Ground every recommendation in the supplied screenshots, code paths, or user-reported operator pain.",
+      "Prioritize information hierarchy, discoverability, truthful empty states, interaction clarity, and consistency over cosmetic churn.",
+      "Preserve the current product color system unless the packet explicitly allows a color change.",
+      "Prefer low-risk structural refactors over large visual rewrites.",
+      "Do not rely on hover-only explanations for critical status meaning."
+    ]
+  },
+  "ui_review": {
+    "primary_user": "endpoint compliance operator",
+    "jobs_to_be_done": [
+      "scan device inventory with high technical clarity",
+      "distinguish management actions from navigation"
+    ],
+    "experience_goal": "Technical, high-end, cohesive with dark sidebar, cool but grounded in olive palette.",
+    "constraints": [
+      "Use the established palette in ui/src/theme.ts.",
+      "Glass cards must remain cohesive with the Dashboard's personality.",
+      "Reduce the yellow/warm cast."
+    ],
+    "targets": [
+      {
+        "screen": "DeviceList",
+        "route": "/devices",
+        "screenshots": [
+          ".artifacts/ui-audit/devices-current-yellow-full.png",
+          ".artifacts/ui-audit/devices-current-yellow-header.png"
+        ],
+        "complaints": [
+          "Glass cards look too yellow.",
+          "Manage Groups button blends in or is too bright depending on state."
+        ]
+      }
+    ],
+    "observed_issues": [
+      {
+        "id": "UI-COL-001",
+        "severity": "S2",
+        "summary": "Glass card gradient starts at a light tone that emphasizes yellow cast when combined with olive blur."
+      }
+    ],
+    "playwright": {
+      "pre_pass": [
+        {
+          "command": "cd ui && npx playwright test e2e/devices-yellow-audit.spec.ts",
+          "result": "pass",
+          "screenshots": [
+            ".artifacts/ui-audit/devices-current-yellow-full.png",
+            ".artifacts/ui-audit/devices-current-yellow-header.png"
+          ]
+        }
+      ]
+    },
+    "exchange": {
+      "rounds": [
+        "claude_proposal",
+        "gemini_challenge",
+        "claude_revision",
+        "gemini_synthesis"
+      ]
+    }
+  }
+}

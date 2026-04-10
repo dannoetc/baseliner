@@ -128,6 +128,44 @@ def test_manual_update_queue_deduplicates_active_command(client, db, admin_heade
     assert rows[0].id == existing.id
 
 
+def test_manual_update_queue_deduplicates_scan_even_when_newer_install_is_pending(
+    client, db, admin_headers
+):
+    device = _create_device(db)
+    existing_scan = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={"source": "updates", "op": "update_scan", "trigger": "automation_schedule"},
+        status=DeviceCommandStatus.pending,
+        created_at=utcnow() - timedelta(minutes=5),
+    )
+    newer_install = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={"source": "updates", "op": "update_install", "trigger": "manual_api"},
+        status=DeviceCommandStatus.pending,
+        created_at=utcnow(),
+    )
+    db.add_all([existing_scan, newer_install])
+    db.commit()
+
+    scan = client.post("/api/v1/admin/updates/scan", headers=admin_headers, json={})
+    assert scan.status_code == 200, scan.text
+    assert scan.json()["queued_count"] == 0
+
+    rows = list(
+        db.scalars(
+            select(DeviceCommand)
+            .where(DeviceCommand.device_id == device.id)
+            .order_by(DeviceCommand.created_at.asc())
+        ).all()
+    )
+    assert [row.id for row in rows] == [existing_scan.id, newer_install.id]
+    assert [row.payload.get("op") for row in rows] == ["update_scan", "update_install"]
+
+
 def test_complete_update_scan_persists_offers(client, db, admin_headers):
     token = "device-update-complete"
     device = _create_device(db, token=token)
@@ -347,8 +385,16 @@ def test_history_classifies_install_reboot_pending_and_failures(client, db, admi
     assert history.json()[0]["lifecycle_state"] == "reboot_pending"
 
     install_cmd.status = DeviceCommandStatus.failed
-    install_cmd.error = "update_install exit_code=1: winget is not available"
-    install_cmd.output = json.dumps({"stderr": "winget is not available"})
+    install_cmd.error = (
+        "update_install exit_code=1: winget is not available"
+        "\n|\n/\nstdout_tail=winget stdout line 1\n|\n/\nwinget stdout line 2"
+    )
+    install_cmd.output = json.dumps(
+        {
+            "stderr": "winget is not available\n|\n/\n-",
+            "stdout": "winget stdout line 1\n|\n/\nwinget stdout line 2",
+        }
+    )
     db.add(install_cmd)
     db.commit()
 
@@ -356,6 +402,8 @@ def test_history_classifies_install_reboot_pending_and_failures(client, db, admi
     assert history.status_code == 200, history.text
     assert history.json()[0]["lifecycle_state"] == "failed"
     assert history.json()[0]["failure_class"] == "missing_dependency"
+    assert "\n|\n" not in history.json()[0]["summary"]
+    assert history.json()[0]["output"]["stdout"] == "winget stdout line 1\nwinget stdout line 2"
 
 
 def test_microsoft365_sync_emits_update_insights(db, monkeypatch):
@@ -484,6 +532,7 @@ def test_offers_api_returns_freshness_and_ownership_enrichment(client, db, admin
 
     # Freshness: winget offer just created → fresh
     winget_row = rows["winget"]
+    assert winget_row["device_hostname"] == "windows-host"
     assert winget_row["freshness_state"] == "fresh"
     assert winget_row["freshness_age_hours"] is not None
     assert winget_row["freshness_age_hours"] < 24.0
@@ -533,6 +582,68 @@ def test_offers_api_ad_hoc_for_unmanaged_winget(client, db, admin_headers):
     row = resp.json()[0]
     assert row["ownership_state"] == "ad_hoc"
     assert row["ownership_library_item_id"] is None
+
+
+def test_offers_api_marks_tenant_policy_defined_winget_packages(client, db, admin_headers):
+    device = _create_device(db)
+
+    library_item = SoftwareLibraryItem(
+        tenant_id=DEFAULT_TENANT_ID,
+        name="Slack",
+        source_type=SoftwareSourceType.winget,
+        scope=SoftwareLibraryScope.local,
+        winget_id="SlackTechnologies.Slack",
+        active=True,
+    )
+    db.add(library_item)
+    db.commit()
+
+    upsert = client.post(
+        "/api/v1/admin/policies",
+        headers=admin_headers,
+        json={
+            "name": "Slack Standard",
+            "description": "Keep Slack governed",
+            "schema_version": "1.0",
+            "is_active": True,
+            "document": {
+                "resources": [
+                    {
+                        "type": "software.library_item",
+                        "id": str(library_item.id),
+                        "ensure": "present",
+                    }
+                ]
+            },
+        },
+    )
+    assert upsert.status_code == 200, upsert.text
+
+    db.add(
+        DeviceUpdateOffer(
+            tenant_id=DEFAULT_TENANT_ID,
+            device_id=device.id,
+            source="winget",
+            update_key="SlackTechnologies.Slack",
+            title="Slack",
+            classification="software",
+            kb_ids_json=[],
+            reboot_required=False,
+            status="available",
+            raw={},
+            detected_at=utcnow(),
+            last_seen_at=utcnow(),
+        )
+    )
+    db.commit()
+
+    resp = client.get("/api/v1/admin/updates/offers", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    row = resp.json()[0]
+    assert row["device_hostname"] == "windows-host"
+    assert row["ownership_state"] == "managed_by_policy"
+    assert row["ownership_library_item_id"] == str(library_item.id)
+    assert row["ownership_library_item_name"] == "Slack"
 
 
 def test_summary_includes_staleness_metrics(client, db, admin_headers):

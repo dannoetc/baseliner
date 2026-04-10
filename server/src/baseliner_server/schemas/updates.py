@@ -44,6 +44,7 @@ class DeviceUpdateOfferRecord(BaseModel):
     id: str
     tenant_id: str
     device_id: str
+    device_hostname: str | None = None
     source: str
     update_key: str
     title: str

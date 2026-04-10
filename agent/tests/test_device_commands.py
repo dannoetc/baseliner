@@ -1127,8 +1127,11 @@ def test_execute_update_action_install_timeout_includes_source_and_output_tails(
         assert timeout_s == 1800
         return PowerShellResult(
             exit_code=124,
-            stdout="winget stdout line 1\nwinget stdout line 2",
-            stderr=("x" * 700) + "\ntimeout after 1800s; killed process tree pid=13536",
+            stdout="winget stdout line 1\n|\n/\nwinget stdout line 2",
+            stderr=(
+                ("x" * 700)
+                + "\n|\n/\n-\n\\\ntimeout after 1800s; killed process tree pid=13536"
+            ),
             engine="powershell",
         )
 
@@ -1149,6 +1152,9 @@ def test_execute_update_action_install_timeout_includes_source_and_output_tails(
     assert "timeout after 1800s; killed process tree pid=13536" in msg
     assert "stderr_tail=" in msg
     assert "stdout_tail=winget stdout line 1" in msg
+    assert "\n|\n" not in msg
+    assert "\n/\n" not in msg
+    assert "\n-\n" not in msg
 
 
 def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
@@ -1274,3 +1280,86 @@ def test_process_device_commands_agent_update_hash_mismatch(monkeypatch, tmp_pat
     body = complete_call[2]
     assert body["status"] == "failed"
     assert "sha256 mismatch" in body.get("error", "")
+
+
+def test_process_device_commands_agent_update_preserves_failure_tail(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.3.0"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "99999999-9999-9999-9999-999999999999"
+    payload = {
+        "version": "1.2.3",
+        "download_url": "https://example.com/agent-1.2.3.ps1",
+        "sha256": "a" * 64,
+        "installer_kind": "powershell_installer",
+        "install_args": ["-ServerUrl", "https://example.com", "-SkipEnroll"],
+        "timeout_seconds": 1800,
+    }
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={"id": cmd_id, "type": "agent_update", "payload": payload},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "failed"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    huge_stderr = "\n".join(
+        [
+            "[INFO] Update transcript: C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log",
+            *[f"[INFO] Downloading component-{idx:04d}.bin" for idx in range(600)],
+            "[FAIL] EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll).",
+        ]
+    )
+
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._download_file",
+        lambda url, dest, timeout_s: 1024,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._sha256_file",
+        lambda path: "a" * 64,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._run_agent_update_installer",
+        lambda **kwargs: {
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": huge_stderr,
+            "engine": "pwsh",
+            "reboot_required": False,
+            "succeeded": False,
+        },
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "failed"
+    assert len(body["output"].encode("utf-8")) < 64 * 1024
+
+    out = json.loads(body["output"])
+    assert out["stderr_truncated"] is True
+    assert out["update_transcript_path"] == "C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log"
+    assert "component-0000.bin" in out["stderr"]
+    assert "BulkTokenId/BulkSecret is required for initial enrollment" in out["stderr"]
+    assert "BulkTokenId/BulkSecret is required for initial enrollment" in out["stderr_tail"]

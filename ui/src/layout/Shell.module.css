@@ -1,0 +1,149 @@
+.mono {
+    font-family: 'IBM Plex Mono', monospace;
+}
+
+/* Immersive Side-Drawer Console */
+.consoleDrawer [data-inner],
+.consoleDrawer section {
+    background: rgba(15, 20, 18, 0.98) !important;
+    backdrop-filter: blur(15px);
+    color: var(--mantine-color-gray-3);
+    font-family: 'IBM Plex Mono', monospace;
+    border-left: 2px solid var(--mantine-color-olive-9);
+}
+
+.consoleDrawer div[role="dialog"] {
+    background: rgba(15, 20, 18, 0.98) !important;
+}
+
+.consoleTitle {
+    color: var(--mantine-color-olive-5);
+    letter-spacing: 2px;
+    font-weight: 800;
+    font-size: 16px;
+    border-bottom: 1.5px solid rgba(108, 139, 61, 0.3);
+    padding-bottom: 16px;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+}
+
+.consoleSection {
+    padding: 24px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.consoleLabel {
+    font-size: 11px;
+    color: var(--mantine-color-olive-6);
+    font-weight: 800;
+    margin-bottom: 12px;
+    display: block;
+    letter-spacing: 1px;
+}
+
+.consoleEntry {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 13px; /* Scaled up */
+}
+
+.consoleKey {
+    color: var(--mantine-color-gray-6);
+    font-weight: 600;
+}
+
+.consoleValue {
+    color: white; /* High Visibility */
+    font-weight: 800;
+    letter-spacing: 0.5px;
+}
+
+.consoleButton {
+    height: 44px;
+    background: rgba(108, 139, 61, 0.12);
+    border: 1.5px solid var(--mantine-color-olive-8);
+    color: var(--mantine-color-olive-4);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; /* Scaled up */
+    font-weight: 800;
+    letter-spacing: 1px;
+    transition: all 0.2s ease;
+}
+
+.consoleButton:hover {
+    background: rgba(108, 139, 61, 0.25);
+    border-color: var(--mantine-color-olive-5);
+    color: white;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+}
+
+/* Scrollbar refinement for Console */
+.consoleScrollArea [data-viewport]::-webkit-scrollbar {
+    width: 4px;
+}
+
+.consoleScrollArea [data-viewport]::-webkit-scrollbar-thumb {
+    background-color: var(--mantine-color-olive-9);
+}
+
+/* Notification Styles ... */
+.notificationItem {
+    position: relative;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    transition: all 0.2s ease;
+    overflow: visible !important;
+    background: transparent;
+}
+
+.notificationUnread {
+    background: rgba(125, 148, 95, 0.08);
+}
+
+.notificationRead {
+    opacity: 0.6;
+}
+
+.notificationUnread::after {
+    content: '';
+    position: absolute;
+    inset: -1.5px;
+    border-bottom: 2px solid var(--mantine-color-olive-6);
+    border-left: 2px solid var(--mantine-color-olive-6);
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 5;
+    mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+    -webkit-mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+}
+
+.notificationItem:hover {
+    background: rgba(125, 148, 95, 0.12);
+}
+
+.notificationScrollArea [data-viewport] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--mantine-color-gray-4) transparent;
+}
+
+.notificationScrollArea [data-viewport]::-webkit-scrollbar {
+    width: 6px;
+}
+
+.notificationScrollArea [data-viewport]::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.notificationScrollArea [data-viewport]::-webkit-scrollbar-thumb {
+    background-color: var(--mantine-color-gray-3);
+    border-radius: 10px;
+    border: 2px solid transparent;
+}
+
+.notificationScrollArea [data-viewport]::-webkit-scrollbar-thumb:hover {
+    background-color: var(--mantine-color-gray-5);
+}

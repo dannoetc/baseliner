@@ -2,131 +2,69 @@
 
 Primary operator UX preference log: `.interface-design/melissa-notes.md`
 
-## Direction and Feel
+## Direction and Feel: "Industrial-Chic Instrument"
 - Neutral, operational, high-signal interface for control-plane workflows.
-- Retain Baseliner identity: existing olive/gray/orange/red palette, existing nav model, existing IBM Plex typography.
-- Emphasize consistency over novelty: repeatable page rhythm, predictable hierarchy, compact but readable data density.
-- Visual tone: calm structure, restrained emphasis, semantic color only for status/alerts/actions.
+- **The Instrument Look**: UI elements should feel like physical hardware instruments (gauges, analyzers, terminal screens) rather than generic web cards.
+- **Visual Tone**: Professional, engineering-led, and highly calibrated. No fluff. Use **IBM Plex Sans** for body and **IBM Plex Mono** for technical data.
 
-## Depth Strategy
-- Primary strategy: `borders + subtle surface shifts` (no decorative or heavy shadows).
-- Page canvas: quiet gray field with low-contrast atmospheric tint.
-- Cards/Panels: white/near-white surfaces, consistent `1px` gray border, `md` radius.
-- Insets/details: use slightly darker neutral surface (`gray.1`) inside cards for grouped metadata.
-- Sticky table headers: frosted neutral overlay for scroll context, not high-contrast chrome.
+## Depth & Surface Strategy
+- **Glassmorphism**: Use semi-transparent dark surfaces for diagnostic tools.
+  - **Color**: `rgba(15, 20, 18, 0.94)` (Desaturated Charcoal Smoke).
+  - **Effect**: `backdrop-filter: blur(12px)`.
+  - **Border**: `1.5px solid rgba(108, 139, 61, 0.3)`.
+- **Contour Rim Highlights (L-Brackets)**:
+  - Instead of standard 4-sided borders, use a pseudo-element (`::after`) to create a 2.5px highlight on the **bottom and left edges only**.
+  - **Rounding**: Use `border-radius: inherit` to ensure the highlight perfectly follows the card's contour.
+  - **Taper**: Apply a `linear-gradient` mask (`45deg`) so the highlight fades out at the ends, creating a soft "light-leak" effect.
+- **The Grain**: A global, fixed SVG noise overlay (`opacity: 0.03`) applied to the background to add industrial texture.
+
+## Color System (Theme.ts)
+- **Primary Signals**:
+  - `olive.6`: Nominal / Success / Healthy.
+  - `orange.3`: Amber (Level 1 Attention).
+  - `orange.5`: Warning / Degraded (Level 2 Caution).
+  - `red.8`: War-Room Red (Critical / Bad Bad Bad!).
+  - `neon.5`: `#CCFF00` (Signal Live Indicator).
+- **Phosphor Glow**: Signal lines and needles use `shadowBlur` (12px for Green, 18px for Red) with additive blending (`globalCompositeOperation = 'lighter'`) to simulate a glowing cathode-ray tube.
+
+## Typography Calibration
+- **Data Readouts**: Use **IBM Plex Mono**. Bold weights (`700-900`) for numeric values.
+- **Letter Spacing**:
+  - `1.5px` for uppercase technical labels.
+  - `-0.5px` to `-1.5px` for large, bold dashboard headers to increase "density."
+- **Contrast**: No "dimmed" gray on white. Use `gray.8` or `dark.4` for secondary text to ensure high legibility.
+
+## Component Patterns
+
+### 1. Posture Horizon (Integrated Header)
+- Collapsed KPI cards into a single wide instrument cluster.
+- No internal borders between metrics—use vertical rules or spacing to imply separation.
+- Status should be prominent (e.g., `STABLE` in 40px bold text).
+
+### 2. Arc Meters (Gauges)
+- **Geometry**: 240-degree arc (Rotation: 240, Circumference: 240).
+- **Instruments**: 
+  - **Needle**: Tapered triangle pointing OUT towards the arc.
+  - **Ticks**: Tapered triangles pointing IN towards the center, placed every 20%.
+- **Centering**: Derive center coordinates geometrically from the arc metadata to prevent visual drift.
+
+### 3. Vector Trace Analyzer (Telemetry)
+- **Grid**: 40px coordinate diagnostic grid background.
+- **Trace**: Stepped phosphor-line with a 5% neon fill underneath to create a "mountain range" look.
+- **Interference**: Failures represented as solid-fill red blocks sitting *behind* the signal trace.
+- **HUD**: Performance-optimized DOM-based scanning bar and data readout that follows the mouse at 60fps.
+
+### 4. Floating Command Dock
+- Positioned as a centered, rounded "pill" dock at the bottom of the viewport.
+- Features high-density data (like the Activity Equalizer) with human-readable tooltips (**Name • Date • Time**).
+- No internal IDs or hashes allowed in hover states.
+
+### 5. Field Operations Manual (Drawer)
+- Immersive, full-dark console experience.
+- Uses the same "Glassmorphism" language as the instruments.
+- Features technical readouts (Calibration, Legend, Commands) in upscaled Mono fonts.
 
 ## Spacing System
 - Base unit: `8px`.
-- Core rhythm:
-  - `xs` (4-8px): micro spacing (labels/icons/row metadata).
-  - `sm` (8-12px): control groups, table cell breathing room.
-  - `md` (16px): card padding, section spacing.
-  - `lg` (24px): major page section separation.
-- Keep vertical rhythm uniform across all pages: header -> summary chips -> filters/workspace -> detail panes.
-
-## Key Component Patterns
-
-### Shell and Navigation
-- Fixed left nav with durable dark treatment and subtle active rail.
-- Keep nav item hit area and icon/text alignment consistent.
-- Main content is centered in a bounded workspace with stable horizontal padding.
-- Navbar copy stays utilitarian only: no marketing labels/taglines (for example, no extra "Ops" or lifecycle slogans in nav chrome).
-
-### Page Header
-- Standardized `Control Plane` eyebrow + strong title + concise muted subtitle.
-- Right-side action group aligned at header baseline.
-
-### Summary Chips
-- Uniform stat cards across pages (same border, typography, spacing).
-- Uppercase micro labels + bold numeric emphasis.
-
-### Data Tables
-- Shared compact table treatment:
-  - sticky, tinted header
-  - low-contrast row separators
-  - consistent row density
-  - selected row highlight via `olive.0` tint for all interactive list panes
-- Use two-pane workflows for dense operational pages:
-  - left: list/work area
-  - right: selected item details/actions
-- Interactive list rows on control-plane pages (Dashboard/Instances/Databases/Nodes) must use one consistent treatment:
-  - row status badges: `variant="light"`
-  - semantic colors only (`olive`, `orange`, `red`, `gray`)
-  - avoid mixed filled/dark badge styles inside comparable list tables
-
-### Device Detail Pattern
-- Device Detail should keep overview high-signal and intervention-light:
-  - overview carries compact status cards and posture summaries only
-  - device-specific operational controls that require repeated operator input belong in their own tab, not the hero rail
-- For endpoint patching:
-  - overview uses a compact patch posture tile plus one supporting rail card
-  - dedicated `Updates` tab owns scan/install controls, source/class filters, reboot policy, offer inventory, and recent patch activity
-- Use a "lane" treatment for high-focus operational tabs:
-  - one larger control surface on the left
-  - a narrower right rail for posture snapshot, recent activity, and operator hints
-- Distinctive accent for patch surfaces:
-  - warm maintenance palette (parchment/amber/olive) rather than default neutral cards
-  - still restrained: subtle radial washes, no heavy shadows, no saturated marketing gradients
-
-### Status and Badges
-- Status palette mapping:
-  - healthy/synced/supported/stable -> olive
-  - warning/pending/community/beta -> orange
-  - critical/failed/offline -> red
-  - frozen/unknown/secondary -> gray
-- Avoid blue/violet drift for status unless functionally required by product semantics.
-- Badge geometry should read as a pill:
-  - fully rounded corners
-  - compact horizontal padding
-  - low-chrome, high-legibility label treatment
-- Critical pills must stay visibly red, not orange-shifted.
-- Repeated route CTAs in a single card should collapse to one primary action plus quieter contextual links.
-
-### States (Loading/Empty/Error)
-- State containers use same surface language as normal cards.
-- Dashed/inset neutral boundaries for empty/loading.
-- Error state uses red-border neutral surface; keep text compact and actionable.
-
-### Controls
-- Default controls use consistent `sm` sizing and `md` radius.
-- Segmented controls use neutral track + bordered active segment.
-- Actions hierarchy:
-  - primary: one clear button per area
-  - secondary: light/default variants
-  - destructive: red light/filled only when needed
-
----
-
-## BaselinerOps Marketing Site (baselinerops-site)
-
-### Direction and Feel
-- Audience-first marketing for MSP operators, not product-admin workflows.
-- Dark, editorial tone with restrained olive highlights and operational language.
-- Signature motif: subtle contour/baseline line atmosphere to imply drift-to-closure.
-
-### Depth Strategy
-- Primary strategy: layered surfaces + low-contrast borders.
-- Avoid heavy card shadows; preserve dark-surface hierarchy via tint shifts and border opacity.
-- Elevated hero uses one premium soft shadow for entry emphasis only.
-
-### Spacing System
-- Base unit: `8px`.
-- Large section rhythm for storytelling:
-  - `16px` local control spacing
-  - `24px` card/group spacing
-  - `48px+` section gaps between narrative blocks
-
-### Key Component Patterns
-- Sticky rounded top nav with compact action links and one dominant CTA path.
-- Asymmetric hero with value copy left and operational signal rail right.
-- Outcome metrics in high-contrast numeric cards (single accent family, no multicolor noise).
-- Documentation callout band as a dedicated conversion midpoint.
-- In-page lead form with:
-  - required-field validation
-  - first-error focus handoff
-  - explicit success/error/unconfigured states
-  - accessible live status messaging
-
-### Brand and Typography Rules
-- Preserve Baseliner mark and wordmark artwork; use explicit light wordmark asset on dark surfaces.
-- Avoid generic default UI typography; use distinctive display type for headlines and readable body family for long-form marketing copy.
+- **Side Padding**: Instrument charts must maintain a **60px** horizontal buffer to prevent signal lines from overlapping etched graticule text.
+- **Vertical Rhythm**: `xs` (4px), `sm` (8px), `md` (16px), `lg` (24px), `xl` (32px).

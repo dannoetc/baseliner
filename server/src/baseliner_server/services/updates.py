@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -17,6 +18,7 @@ from baseliner_server.db.models import (
     DeviceGroupMembership,
     DeviceStatus,
     DeviceUpdateOffer,
+    Policy,
     SoftwareLibraryItem,
     SoftwareLibraryScope,
     TenantIntegrationInsight,
@@ -30,6 +32,12 @@ VALID_SCOPE_TYPES = {"tenant", "device", "group"}
 
 FRESHNESS_AGING_HOURS = 24
 FRESHNESS_STALE_HOURS = 72
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SPINNER_LINE_RE = re.compile(r"^\s*[-\\|/]\s*$")
+_PROGRESS_HINT_RE = re.compile(r"MB\s*/\s*MB|KB\s*/\s*MB|KB\s*/\s*KB", re.IGNORECASE)
+_BLOCK_CHARS_RE = re.compile(r"[█▓▒░]+")
+_GARBLED_BLOCK_RE = re.compile(r"(?:Γû[êÆ]){3,}", re.IGNORECASE)
+_UPDATE_OUTPUT_TEXT_KEYS = {"stdout", "stderr", "stdout_tail", "stderr_tail", "error"}
 
 
 def _normalize_utc_datetime(value: Any) -> datetime:
@@ -43,6 +51,67 @@ def _normalize_utc_datetime(value: Any) -> datetime:
     if value.tzinfo is not None:
         return value.astimezone(timezone.utc).replace(tzinfo=None)
     return value
+
+
+def clean_update_terminal_output(text: str | None) -> str:
+    raw = str(text or "")
+    if not raw:
+        return ""
+
+    normalized = _ANSI_RE.sub("", raw)
+    lines: list[str] = []
+    for entry in normalized.splitlines():
+        line = (entry or "").rstrip()
+        if not line:
+            lines.append("")
+            continue
+        if _SPINNER_LINE_RE.match(line):
+            continue
+        if _PROGRESS_HINT_RE.search(line) and (
+            _BLOCK_CHARS_RE.search(line) or _GARBLED_BLOCK_RE.search(line)
+        ):
+            continue
+        if (_BLOCK_CHARS_RE.search(line) or _GARBLED_BLOCK_RE.search(line)) and len(line) > 40:
+            continue
+        lines.append(line)
+
+    collapsed: list[str] = []
+    for line in lines:
+        if line == "" and collapsed and collapsed[-1] == "":
+            continue
+        collapsed.append(line)
+    return "\n".join(collapsed).strip()
+
+
+def sanitize_update_command_data(value: Any) -> Any:
+    if isinstance(value, list):
+        return [sanitize_update_command_data(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+
+    sanitized: dict[str, Any] = {}
+    for key, item in value.items():
+        key_name = str(key).strip().lower()
+        if isinstance(item, str) and key_name in _UPDATE_OUTPUT_TEXT_KEYS:
+            sanitized[key] = clean_update_terminal_output(item)
+            continue
+        sanitized[key] = sanitize_update_command_data(item)
+    return sanitized
+
+
+def sanitize_update_command_json_text(text: str | None) -> str | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return text
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        cleaned = clean_update_terminal_output(raw)
+        return cleaned or None
+    if not isinstance(payload, dict):
+        cleaned = clean_update_terminal_output(raw)
+        return cleaned or None
+    return json.dumps(sanitize_update_command_data(payload), sort_keys=True)
 
 
 def compute_offer_freshness(detected_at: Any, now: Any) -> tuple[str, float | None]:
@@ -86,6 +155,65 @@ def build_library_winget_lookup(
         key = str(row.winget_id or "").strip().lower()
         if key:
             result[key] = {"id": str(row.id), "name": str(row.name or "")}
+    return result
+
+
+def build_tenant_policy_winget_lookup(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    library_lookup: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str | None]]:
+    """Return normalized winget package ids declared in active tenant policies."""
+    policies = list(
+        db.scalars(
+            select(Policy).where(
+                Policy.tenant_id == tenant_id,
+                Policy.is_active.is_(True),
+            )
+        ).all()
+    )
+    if not policies:
+        return {}
+
+    library_by_item_id = {
+        str(meta["id"]): package_id
+        for package_id, meta in library_lookup.items()
+        if str(meta.get("id") or "").strip()
+    }
+
+    result: dict[str, dict[str, str | None]] = {}
+    for policy in policies:
+        resources = policy.document.get("resources") if isinstance(policy.document, dict) else None
+        if not isinstance(resources, list):
+            continue
+        for resource in resources:
+            if not isinstance(resource, dict):
+                continue
+            resource_type = str(resource.get("type") or "").strip().lower()
+            if resource_type == "winget.package":
+                pkg_id: str | None = None
+                for key in ("package_id", "packageId", "winget_id", "wingetId", "package"):
+                    value = resource.get(key)
+                    if isinstance(value, str) and value.strip():
+                        pkg_id = value.strip().lower()
+                        break
+                if not pkg_id:
+                    continue
+                software_item_id = str(resource.get("software_item_id") or "").strip() or None
+                result[pkg_id] = {"software_item_id": software_item_id}
+                continue
+
+            if resource_type != "software.library_item":
+                continue
+
+            software_item_id = str(resource.get("id") or "").strip()
+            if not software_item_id:
+                continue
+            package_id = library_by_item_id.get(software_item_id)
+            if not package_id:
+                continue
+            result[package_id] = {"software_item_id": software_item_id}
     return result
 
 
@@ -313,17 +441,23 @@ def enqueue_update_command(
     if device is None or not device_supports_update_command(device, op):
         return None, False
 
-    existing = db.scalar(
-        select(DeviceCommand)
-        .where(
-            DeviceCommand.tenant_id == tenant_id,
-            DeviceCommand.device_id == device_id,
-            DeviceCommand.type == DeviceCommandType.one_off,
-            DeviceCommand.status.in_([DeviceCommandStatus.pending, DeviceCommandStatus.leased]),
-        )
-        .order_by(DeviceCommand.created_at.desc())
+    active_commands = list(
+        db.scalars(
+            select(DeviceCommand)
+            .where(
+                DeviceCommand.tenant_id == tenant_id,
+                DeviceCommand.device_id == device_id,
+                DeviceCommand.type == DeviceCommandType.one_off,
+                DeviceCommand.status.in_(
+                    [DeviceCommandStatus.pending, DeviceCommandStatus.leased]
+                ),
+            )
+            .order_by(DeviceCommand.created_at.desc())
+        ).all()
     )
-    if existing is not None and is_update_command(existing):
+    for existing in active_commands:
+        if not is_update_command(existing):
+            continue
         existing_payload = existing.payload if isinstance(existing.payload, dict) else {}
         if str(existing_payload.get("op") or "").strip().lower() == op:
             return existing, False
@@ -361,7 +495,9 @@ def _command_output_json(row: DeviceCommand) -> dict[str, Any]:
         payload = json.loads(text)
     except Exception:
         return {}
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+    return sanitize_update_command_data(payload) if is_update_command(row) else payload
 
 
 def is_update_command(row: DeviceCommand) -> bool:
@@ -628,7 +764,7 @@ def list_update_history(
                 "finished_at": row.finished_at,
                 "payload": payload,
                 "output": output,
-                "error": row.error,
+                "error": clean_update_terminal_output(row.error) or None,
             }
         )
     return items
@@ -686,11 +822,15 @@ def classify_update_history_entry(
     if row.status == DeviceCommandStatus.leased:
         return ("installing" if action == "install" else "scanning"), None, None
     if row.status == DeviceCommandStatus.canceled:
-        return "canceled", None, row.error or None
+        return "canceled", None, clean_update_terminal_output(row.error) or None
     if row.status == DeviceCommandStatus.expired:
-        return "expired", None, row.error or None
+        return "expired", None, clean_update_terminal_output(row.error) or None
     if row.status == DeviceCommandStatus.failed:
-        return "failed", classify_update_failure(row, output=output), row.error or None
+        return (
+            "failed",
+            classify_update_failure(row, output=output),
+            clean_update_terminal_output(row.error) or None,
+        )
 
     summary = build_command_completion_summary(output) or None
     if action == "scan":

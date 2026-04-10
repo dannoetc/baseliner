@@ -445,6 +445,7 @@ export default function DevicesPage() {
   return (
     <Box className={classes.devicesRoot} data-console-open={isConsoleOpen}>
       <div className={classes.grain} />
+      {isConsoleOpen && <div className={classes.fullscreenBlurBackdrop} />}
       
       <Group align="flex-start" wrap="nowrap" gap={0} className={classes.layoutGroup}>
         {/* Left Side: Inventory List */}

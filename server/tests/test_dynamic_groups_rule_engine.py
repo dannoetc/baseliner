@@ -14,6 +14,7 @@ from baseliner_server.dynamic_groups.evaluator import EvaluationError, evaluate_
 from baseliner_server.dynamic_groups.services import (
     _device_payload,
     evaluate_device_event,
+    preview_group,
     recompute_group,
     refresh_group_field_index,
 )
@@ -178,6 +179,64 @@ def test_sql_vs_evaluator_equivalence(db):
             eval_ids.add(str(device.id))
 
     assert sql_ids == eval_ids
+
+
+def test_string_contains_evaluator_is_case_insensitive():
+    rule = RULE_ADAPTER.validate_python(
+        {"op": "contains", "field": "os.name", "value": "windows"}
+    )
+    matched, reason = evaluate_rule(rule, {"os": {"name": "Windows 11 Pro"}})
+    assert matched is True
+    assert reason["matched"] is True
+
+
+def test_preview_group_contains_is_case_insensitive(db):
+    devices = [
+        Device(
+            tenant_id=DEFAULT_TENANT_ID,
+            device_key="preview-1",
+            hostname="DESKTOP-WIN-01",
+            os="Windows 11 Pro",
+            os_version="11.0.0",
+            arch="x64",
+            agent_version="1.0.0",
+            tags={},
+            device_attributes={},
+            enrolled_at=datetime.now(timezone.utc),
+            last_seen_at=datetime.now(timezone.utc),
+            auth_token_hash="hash",
+        ),
+        Device(
+            tenant_id=DEFAULT_TENANT_ID,
+            device_key="preview-2",
+            hostname="linux-beta",
+            os="Ubuntu Linux",
+            os_version="24.04",
+            arch="x64",
+            agent_version="1.0.0",
+            tags={},
+            device_attributes={},
+            enrolled_at=datetime.now(timezone.utc),
+            last_seen_at=datetime.now(timezone.utc),
+            auth_token_hash="hash",
+        ),
+    ]
+    db.add_all(devices)
+    db.commit()
+
+    os_rule = RULE_ADAPTER.validate_python(
+        {"op": "contains", "field": "os.name", "value": "windows"}
+    )
+    os_preview = preview_group(db, str(DEFAULT_TENANT_ID), os_rule, limit=10)
+    assert os_preview["count"] == 1
+    assert os_preview["device_ids"] == [str(devices[0].id)]
+
+    hostname_rule = RULE_ADAPTER.validate_python(
+        {"op": "contains", "field": "device.hostname", "value": "desktop"}
+    )
+    hostname_preview = preview_group(db, str(DEFAULT_TENANT_ID), hostname_rule, limit=10)
+    assert hostname_preview["count"] == 1
+    assert hostname_preview["device_ids"] == [str(devices[0].id)]
 
 
 def test_missing_fields_are_unmatched():

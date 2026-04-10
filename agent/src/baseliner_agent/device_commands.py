@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import tempfile
 import uuid
@@ -34,6 +35,13 @@ _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 _AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
 _COMMAND_COMPLETION_RETRY_LIMIT = 20
 _UPDATE_ERROR_TAIL_CHARS = 600
+_AGENT_UPDATE_STDOUT_BYTES = 4 * 1024
+_AGENT_UPDATE_STDERR_BYTES = 16 * 1024
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SPINNER_LINE_RE = re.compile(r"^\s*[-\\|/]\s*$")
+_PROGRESS_HINT_RE = re.compile(r"MB\s*/\s*MB|KB\s*/\s*MB|KB\s*/\s*KB", re.IGNORECASE)
+_BLOCK_CHARS_RE = re.compile(r"[█▓▒░]+")
+_GARBLED_BLOCK_RE = re.compile(r"(?:Γû[êÆ]){3,}", re.IGNORECASE)
 ProgressFn = Callable[[str, str, str, dict[str, Any] | None], None]
 
 
@@ -123,6 +131,84 @@ def _truncate_utf8(text: str, limit_bytes: int = _MAX_TEXT_BYTES) -> str:
     if len(b) <= limit_bytes:
         return text
     return b[:limit_bytes].decode("utf-8", errors="ignore")
+
+
+def _truncate_utf8_keep_head_and_tail(text: str, limit_bytes: int) -> tuple[str, bool]:
+    raw = str(text or "")
+    encoded = raw.encode("utf-8", errors="replace")
+    if len(encoded) <= limit_bytes:
+        return raw, False
+
+    marker = "\n...[truncated; showing beginning and end]...\n"
+    marker_bytes = marker.encode("utf-8")
+    if limit_bytes <= len(marker_bytes):
+        return _truncate_utf8(raw, limit_bytes=limit_bytes), True
+
+    budget = limit_bytes - len(marker_bytes)
+    head_bytes = budget // 2
+    tail_bytes = budget - head_bytes
+    head = encoded[:head_bytes].decode("utf-8", errors="ignore").rstrip()
+    tail = encoded[-tail_bytes:].decode("utf-8", errors="ignore").lstrip()
+    return f"{head}{marker}{tail}", True
+
+
+def _extract_transcript_path(text: str, label: str) -> str | None:
+    raw = str(text or "")
+    if not raw:
+        return None
+    needle = f"{label}: "
+    idx = raw.find(needle)
+    if idx < 0:
+        return None
+    start = idx + len(needle)
+    end = raw.find(".log", start)
+    if end < 0:
+        return None
+    return raw[start : end + 4].strip()
+
+
+def _build_agent_update_output(
+    *,
+    version: str,
+    download_url: str,
+    installer_kind: str,
+    install_args: list[str],
+    bytes_downloaded: int,
+    sha256_actual: str,
+    install: dict[str, Any],
+    cached_path: str,
+) -> str:
+    stdout_raw = str(install.get("stdout") or "")
+    stderr_raw = str(install.get("stderr") or "")
+    stdout_text, stdout_truncated = _truncate_utf8_keep_head_and_tail(
+        stdout_raw,
+        limit_bytes=_AGENT_UPDATE_STDOUT_BYTES,
+    )
+    stderr_text, stderr_truncated = _truncate_utf8_keep_head_and_tail(
+        stderr_raw,
+        limit_bytes=_AGENT_UPDATE_STDERR_BYTES,
+    )
+    payload = {
+        "version": version,
+        "download_url": download_url,
+        "installer_kind": installer_kind,
+        "install_args": install_args,
+        "bytes_downloaded": bytes_downloaded,
+        "sha256": sha256_actual,
+        "exit_code": install.get("exit_code"),
+        "stdout": stdout_text,
+        "stdout_truncated": stdout_truncated,
+        "stdout_tail": _tail_text(stdout_raw, max_chars=2000),
+        "stderr": stderr_text,
+        "stderr_truncated": stderr_truncated,
+        "stderr_tail": _tail_text(stderr_raw, max_chars=4000),
+        "engine": install.get("engine"),
+        "reboot_required": bool(install.get("reboot_required")),
+        "cached_path": cached_path,
+        "update_transcript_path": _extract_transcript_path(stderr_raw, "Update transcript"),
+        "installer_transcript_path": _extract_transcript_path(stderr_raw, "Installer transcript"),
+    }
+    return json.dumps(payload, sort_keys=True)
 
 
 def _collect_diagnostics(state: AgentState) -> dict[str, Any]:
@@ -646,10 +732,56 @@ def _tail_text(text: str, *, max_chars: int = _UPDATE_ERROR_TAIL_CHARS) -> str:
     return f"...{raw[-max_chars:]}"
 
 
+def _clean_update_terminal_output(text: str) -> str:
+    raw = str(text or "")
+    if not raw:
+        return ""
+
+    normalized = _ANSI_RE.sub("", raw)
+    lines: list[str] = []
+    for entry in normalized.splitlines():
+        line = (entry or "").rstrip()
+        if not line:
+            lines.append("")
+            continue
+        if _SPINNER_LINE_RE.match(line):
+            continue
+        if _PROGRESS_HINT_RE.search(line) and (
+            _BLOCK_CHARS_RE.search(line) or _GARBLED_BLOCK_RE.search(line)
+        ):
+            continue
+        if (_BLOCK_CHARS_RE.search(line) or _GARBLED_BLOCK_RE.search(line)) and len(line) > 40:
+            continue
+        lines.append(line)
+
+    collapsed: list[str] = []
+    for line in lines:
+        if line == "" and collapsed and collapsed[-1] == "":
+            continue
+        collapsed.append(line)
+    return "\n".join(collapsed).strip()
+
+
+def _sanitize_update_output_payload(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_sanitize_update_output_payload(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+
+    cleanable_keys = {"stdout", "stderr", "stdout_tail", "stderr_tail", "error"}
+    sanitized: dict[str, Any] = {}
+    for key, item in value.items():
+        if isinstance(item, str) and str(key).strip().lower() in cleanable_keys:
+            sanitized[key] = _clean_update_terminal_output(item)
+            continue
+        sanitized[key] = _sanitize_update_output_payload(item)
+    return sanitized
+
+
 def _format_update_action_failure(*, op: str, source: str, res: Any) -> str:
-    primary = str(res.stderr or res.stdout or "").strip()
-    stderr_tail = _tail_text(str(res.stderr or ""))
-    stdout_tail = _tail_text(str(res.stdout or ""))
+    primary = _clean_update_terminal_output(str(res.stderr or res.stdout or "")).strip()
+    stderr_tail = _tail_text(_clean_update_terminal_output(str(res.stderr or "")))
+    stdout_tail = _tail_text(_clean_update_terminal_output(str(res.stdout or "")))
 
     message = f"{op} source={source} exit_code={int(res.exit_code or 0)}"
     if primary:
@@ -747,8 +879,10 @@ def _execute_update_action(
             )
             output = _parse_json_result(res.stdout)
             if res.exit_code != 0 and not output:
+                stderr_text = _clean_update_terminal_output(str(res.stderr or "")).strip()
+                stdout_text = _clean_update_terminal_output(str(res.stdout or "")).strip()
                 raise RuntimeError(
-                    f"update_scan exit_code={res.exit_code}: {res.stderr.strip() or res.stdout.strip()}"
+                    f"update_scan exit_code={res.exit_code}: {stderr_text or stdout_text}"
                 )
             engine = res.engine
             if isinstance(output.get("offers_by_source"), dict):
@@ -767,10 +901,12 @@ def _execute_update_action(
                     "available": len(offers_by_source["windows_update"]),
                 },
             )
-            if res.stdout:
-                stdout_parts.append(res.stdout)
-            if res.stderr:
-                stderr_parts.append(res.stderr)
+            cleaned_stdout = _clean_update_terminal_output(str(res.stdout or ""))
+            cleaned_stderr = _clean_update_terminal_output(str(res.stderr or ""))
+            if cleaned_stdout:
+                stdout_parts.append(cleaned_stdout)
+            if cleaned_stderr:
+                stderr_parts.append(cleaned_stderr)
 
         available = len(offers_by_source["winget"]) + len(offers_by_source["windows_update"])
         _report_progress(
@@ -830,7 +966,7 @@ def _execute_update_action(
             ),
             timeout_s=1800,
         )
-        source_output = _parse_json_result(res.stdout)
+        source_output = _sanitize_update_output_payload(_parse_json_result(res.stdout))
         if res.exit_code != 0 and not source_output:
             raise RuntimeError(
                 _format_update_action_failure(
@@ -842,12 +978,14 @@ def _execute_update_action(
         if source_output.get("engine") is None and res.engine:
             source_output["engine"] = res.engine
         source_output.setdefault("exit_code", int(res.exit_code or 0))
-        source_output.setdefault("stderr", _truncate_utf8(res.stderr))
-        source_output.setdefault("stdout", _truncate_utf8(res.stdout))
-        if res.stdout:
-            install_stdout_parts.append(f"[{source}]\n{res.stdout}")
-        if res.stderr:
-            install_stderr_parts.append(f"[{source}]\n{res.stderr}")
+        cleaned_stderr = _clean_update_terminal_output(str(res.stderr or ""))
+        cleaned_stdout = _clean_update_terminal_output(str(res.stdout or ""))
+        source_output.setdefault("stderr", _truncate_utf8(cleaned_stderr))
+        source_output.setdefault("stdout", _truncate_utf8(cleaned_stdout))
+        if cleaned_stdout:
+            install_stdout_parts.append(f"[{source}]\n{cleaned_stdout}")
+        if cleaned_stderr:
+            install_stderr_parts.append(f"[{source}]\n{cleaned_stderr}")
         if install_engine is None and res.engine:
             install_engine = res.engine
 
@@ -1525,22 +1663,15 @@ def process_device_commands_once(
                 },
             )
             status = "succeeded" if bool(install.get("succeeded")) else "failed"
-            output = json.dumps(
-                {
-                    "version": version,
-                    "download_url": download_url,
-                    "installer_kind": installer_kind,
-                    "install_args": install_args,
-                    "bytes_downloaded": bytes_downloaded,
-                    "sha256": sha256_actual,
-                    "exit_code": install.get("exit_code"),
-                    "stdout": install.get("stdout"),
-                    "stderr": install.get("stderr"),
-                    "engine": install.get("engine"),
-                    "reboot_required": bool(install.get("reboot_required")),
-                    "cached_path": str(target_path),
-                },
-                sort_keys=True,
+            output = _build_agent_update_output(
+                version=version,
+                download_url=download_url,
+                installer_kind=installer_kind,
+                install_args=install_args,
+                bytes_downloaded=bytes_downloaded,
+                sha256_actual=sha256_actual,
+                install=install,
+                cached_path=str(target_path),
             )
             if status == "failed" and not error:
                 error = f"agent_update exit_code={install.get('exit_code')}"

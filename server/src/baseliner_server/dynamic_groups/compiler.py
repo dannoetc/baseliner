@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import Boolean, Float, Integer, Interval
+from sqlalchemy import Boolean, Float, Integer, Interval, Text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.elements import ClauseElement
 
@@ -96,6 +96,10 @@ def _coerce_json_expr(expr: ClauseElement, value: Any) -> ClauseElement:
     return text_expr
 
 
+def _casefolded_text_expr(expr: ClauseElement) -> ClauseElement:
+    return sa.func.lower(sa.cast(_as_text(expr), Text))
+
+
 def _build_comparison(op: str, expr: ClauseElement, value: Any) -> ClauseElement:
     if op == "=":
         return expr == value
@@ -138,13 +142,14 @@ def compile_rule_to_sql(rule: Rule) -> ClauseElement:
         return _build_comparison(rule.op, coerced, rule.value)
 
     if isinstance(rule, StringRule):
-        col = expr if isinstance(expr, sa.Column) else _as_text(expr)
+        col = _casefolded_text_expr(expr if isinstance(expr, sa.Column) else _as_text(expr))
+        needle = rule.value.casefold()
         if rule.op == "contains":
-            return col.contains(rule.value)
+            return col.contains(needle)
         if rule.op == "starts_with":
-            return col.startswith(rule.value)
+            return col.startswith(needle)
         if rule.op == "ends_with":
-            return col.endswith(rule.value)
+            return col.endswith(needle)
 
     if isinstance(rule, RegexRule):
         col = expr if isinstance(expr, sa.Column) else _as_text(expr)

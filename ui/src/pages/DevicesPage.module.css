@@ -239,6 +239,28 @@
     transition: all 0.4s ease;
 }
 
+.devicesRoot[data-console-open='true'] .inventorySection {
+    /* Don't squash, just add some breathable room on the right */
+    padding-right: 40px;
+    pointer-events: none;
+}
+
+.fullscreenBlurBackdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 40; /* Behind consoleSection (50), above inventory */
+    background: rgba(248, 247, 247, 0.3);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    pointer-events: none;
+    animation: fadeIn 0.4s ease;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
 .consoleSection {
     position: absolute;
     top: 0;
@@ -251,29 +273,20 @@
     visibility: hidden;
     transform: translateX(20px);
     transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-
+    
     /* Unified Cool Smoky Gradient (Matched to Glass Cards but more opaque) */
     background: linear-gradient(
         135deg, 
         rgba(232, 238, 233, 0.92) 0%, 
         rgba(216, 224, 218, 0.85) 100%
     ) !important;
-
+    
     /* Maximum Immersive Blur */
     backdrop-filter: blur(64px);
     -webkit-backdrop-filter: blur(64px);
-
-    border-left: 1px solid rgba(173, 190, 131, 0.2);
+    
+    border-left: 1px solid rgba(116, 129, 92, 0.3);
     box-shadow: -10px 0 40px rgba(0, 0, 0, 0.3);
-}
-
-.devicesRoot[data-console-open='true'] .inventorySection {
-    /* Don't squash, just add some breathable room on the right */
-    padding-right: 40px;
-    /* Immersive Focus: Blur the background list so it's unreadable */
-    filter: blur(12px);
-    pointer-events: none;
-    opacity: 0.6;
 }
 
 .devicesRoot[data-console-open='true'] .consoleSection {

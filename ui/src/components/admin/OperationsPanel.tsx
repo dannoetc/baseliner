@@ -9,9 +9,10 @@ import {
   Code,
   Divider,
   Group,
+  Modal,
   NumberInput,
   Paper,
-  Progress,
+  ScrollArea,
   Select,
   SimpleGrid,
   Stack,
@@ -57,6 +58,7 @@ type ApplicationOwnershipSummary = {
 type ApplicationMaintenanceRow = {
   key: string
   name: string
+  updateKey: string
   deviceCount: number
   deviceLabel: string
   offerCount: number
@@ -66,6 +68,8 @@ type ApplicationMaintenanceRow = {
   ownership: ApplicationOwnershipSummary
   maintenanceLabel: string
   maintenanceDetail: string
+  libraryItemId: string | null
+  libraryItemName: string | null
   libraryHref: string | null
 }
 
@@ -75,28 +79,28 @@ type ApplicationCoverageSummary = {
   detail: string
 }
 
-type ApplicationCoverageMetrics = {
-  totalApplications: number
-  managedApplications: number
-  libraryBackedApplications: number
-  libraryOnlyApplications: number
-  adHocApplications: number
-  managedOfferRows: number
-  libraryBackedOfferRows: number
-  libraryOnlyOfferRows: number
-  adHocOfferRows: number
-  managedDevices: number
-  libraryBackedDevices: number
-  libraryOnlyDevices: number
-  adHocDevices: number
-}
-
 type ApplicationOnboardingSuggestion = {
   key: string
   name: string
   context: string
   reason: string
   action: string
+  ctaLabel: string
+}
+
+type ApplicationPolicyActionContext = {
+  key: string
+  name: string
+  updateKey: string
+  libraryItemId: string | null
+  libraryItemName: string | null
+  libraryHref: string | null
+  deviceCount: number
+  deviceLabel: string
+  offerCount: number
+  ownershipState:
+    | ApplicationOwnershipSummary['state']
+    | OfferOwnershipMeta['state']
 }
 
 type OperationsPanelProps = {
@@ -138,6 +142,13 @@ function historyBadgeColor(status: string) {
 function shortScope(scopeType: string, scopeId?: string | null) {
   if (!scopeId) return scopeType
   return `${scopeType}:${scopeId}`
+}
+
+function shortId(value?: string | null) {
+  const normalized = String(value ?? '').trim()
+  if (!normalized) return '—'
+  if (normalized.length <= 14) return normalized
+  return `${normalized.slice(0, 8)}…${normalized.slice(-4)}`
 }
 
 function normalizeLookupValue(value?: string | null) {
@@ -402,24 +413,24 @@ function applicationMaintenanceCopy(ownership: ApplicationOwnershipSummary) {
   if (ownership.state === 'managed_by_policy') {
     return {
       label: 'Governed by policy',
-      detail: 'Use the raw device rows below when you need exact scope or execution detail.',
+      detail: 'Review raw evidence only when you need device-level detail.',
     }
   }
   if (ownership.state === 'library_managed') {
     return {
-      label: 'Assign to policy',
-      detail: 'The package exists in Software Library, but it is not yet enforced through policy.',
+      label: 'Attach to policy',
+      detail: 'Use the matched Software Library item and add it to a policy.',
     }
   }
   if (ownership.state === 'ad_hoc') {
     return {
-      label: 'Add to Software Library',
-      detail: 'This application is only showing up as a raw update target today.',
+      label: 'Capture and govern',
+      detail: 'Capture this package into Software Library, then add it to policy.',
     }
   }
   return {
     label: 'Normalize ownership',
-    detail: 'The loaded offers do not agree on one ownership path yet.',
+    detail: 'Standardize this package through one library-backed policy path.',
   }
 }
 
@@ -460,15 +471,10 @@ function summarizeApplicationCoverage(summary: {
   }
 }
 
-function coveragePercent(part: number, total: number) {
-  if (total <= 0) return 0
-  return Math.round((part / total) * 100)
-}
-
 function buildOnboardingSuggestion(
   row: Pick<
     ApplicationMaintenanceRow,
-    'key' | 'name' | 'deviceCount' | 'deviceLabel' | 'offerCount' | 'freshness'
+    'key' | 'name' | 'deviceCount' | 'deviceLabel' | 'offerCount' | 'freshness' | 'ownership'
   >
 ): ApplicationOnboardingSuggestion {
   const offerLabel = `${row.offerCount} loaded offer row${row.offerCount === 1 ? '' : 's'}`
@@ -481,9 +487,12 @@ function buildOnboardingSuggestion(
       ? 'Refresh the scan before onboarding if you need current package evidence.'
       : 'Current offer data is recent enough to start onboarding now.'
   const action =
-    row.deviceCount > 1
-      ? 'Add it to Software Library first, then assign policy if this should stay current fleet-wide.'
-      : 'Add it to Software Library now, then decide whether it should become a policy-managed standard.'
+    row.ownership.state === 'library_managed'
+      ? 'Use the matched Software Library item and place it into a policy without leaving Operations.'
+      : row.deviceCount > 1
+        ? 'Capture it into Software Library first, then create or extend a policy for the fleet.'
+        : 'Capture it into Software Library now, then decide whether it should become a policy-managed standard.'
+  const ctaLabel = row.ownership.state === 'library_managed' ? 'Attach to policy' : 'Capture and govern'
 
   return {
     key: row.key,
@@ -491,7 +500,45 @@ function buildOnboardingSuggestion(
     context: `${offerLabel} on ${row.deviceLabel}.`,
     reason: `${deviceScope} ${freshnessHint}`,
     action,
+    ctaLabel,
   }
+}
+
+function buildPolicyDocumentWithSoftwareItem(
+  document: Record<string, unknown> | null | undefined,
+  softwareItemId: string
+) {
+  const baseDocument =
+    document && typeof document === 'object' && !Array.isArray(document) ? { ...document } : {}
+  const resources = Array.isArray(baseDocument.resources) ? [...baseDocument.resources] : []
+  const alreadyPresent = resources.some((resource) => {
+    if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return false
+    return (
+      String((resource as Record<string, unknown>).type || '').trim() === 'software.library_item' &&
+      String((resource as Record<string, unknown>).id || '').trim() === softwareItemId
+    )
+  })
+  if (!alreadyPresent) {
+    resources.push({
+      type: 'software.library_item',
+      id: softwareItemId,
+      ensure: 'present',
+    })
+  }
+  return {
+    alreadyPresent,
+    document: {
+      ...baseDocument,
+      resources,
+    },
+  }
+}
+
+function managementButtonLabel(ownershipState: ApplicationPolicyActionContext['ownershipState']) {
+  if (ownershipState === 'library_managed') return 'Attach to policy'
+  if (ownershipState === 'ad_hoc') return 'Capture and govern'
+  if (ownershipState === 'mixed') return 'Normalize'
+  return 'Manage'
 }
 
 export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
@@ -510,10 +557,11 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
   const [manualScopeId, setManualScopeId] = useState('')
   const [manualReason, setManualReason] = useState('')
   const [rebootPolicy, setRebootPolicy] = useState<RebootPolicy>('defer')
-  const [offerDeviceId, setOfferDeviceId] = useState('')
+  const [offerFilterQuery, setOfferFilterQuery] = useState('')
   const [offerSourceFilter, setOfferSourceFilter] = useState<'all' | UpdateSource>('all')
   const [applicationSearch, setApplicationSearch] = useState('')
   const [showAllApplications, setShowAllApplications] = useState(false)
+  const [showOfferInventory, setShowOfferInventory] = useState(false)
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     'all' | 'pending' | 'leased' | 'succeeded' | 'failed'
   >('all')
@@ -521,6 +569,14 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
   const [useWindowsUpdate, setUseWindowsUpdate] = useState(true)
   const [useSecurity, setUseSecurity] = useState(true)
   const [useQuality, setUseQuality] = useState(true)
+  const [policyModalContext, setPolicyModalContext] =
+    useState<ApplicationPolicyActionContext | null>(null)
+  const [policyMode, setPolicyMode] = useState<'create' | 'existing'>('create')
+  const [policyName, setPolicyName] = useState('')
+  const [existingPolicyId, setExistingPolicyId] = useState<string | null>(null)
+  const [captureName, setCaptureName] = useState('')
+  const [capturePublisher, setCapturePublisher] = useState('')
+  const [captureWingetId, setCaptureWingetId] = useState('')
 
   useEffect(() => {
     if (!tenantId) return
@@ -533,10 +589,9 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
     enabled: !!tenantId,
   })
   const offersQ = useQuery({
-    queryKey: ['admin', 'updates', 'offers', tenantId, offerDeviceId.trim(), offerSourceFilter],
+    queryKey: ['admin', 'updates', 'offers', tenantId, offerSourceFilter],
     queryFn: () =>
       adminApi.listUpdateOffers(tenantId!, {
-        device_id: offerDeviceId.trim() || null,
         source: offerSourceFilter === 'all' ? null : offerSourceFilter,
         limit: UPDATE_OFFER_LIMIT,
       }),
@@ -547,6 +602,12 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
     enabled: !!tenantId,
     queryFn: () => api.listSoftwareLibraryV2({ scope: 'all', limit: 500, include_inactive: false }),
     staleTime: 60_000,
+  })
+  const policiesQ = useQuery({
+    queryKey: ['policies', 'operations-panel', tenantId],
+    enabled: !!tenantId,
+    queryFn: () => adminApi.listPolicies({ limit: 500, include_inactive: false }),
+    staleTime: 30_000,
   })
   const historyQ = useQuery({
     queryKey: ['admin', 'updates', 'history', tenantId],
@@ -560,6 +621,20 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
     return rows.filter((row) => row.status === historyStatusFilter)
   }, [historyQ.data, historyStatusFilter])
   const offers = offersQ.data ?? []
+  const filteredOffers = useMemo(() => {
+    const query = normalizeLookupValue(offerFilterQuery)
+    if (!query) return offers
+    return offers.filter((offer) => {
+      const hostname = normalizeLookupValue(offer.device_hostname)
+      const deviceId = normalizeLookupValue(offer.device_id)
+      const shortenedDeviceId = normalizeLookupValue(shortId(offer.device_id))
+      return (
+        hostname.includes(query) ||
+        deviceId.includes(query) ||
+        shortenedDeviceId.includes(query)
+      )
+    })
+  }, [offers, offerFilterQuery])
   const softwareLibraryById = useMemo(
     () => buildSoftwareLibraryById(softwareLibraryQ.data?.items ?? []),
     [softwareLibraryQ.data?.items]
@@ -619,6 +694,7 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
         return {
           key,
           name: group.name,
+          updateKey: String(group.offers[0]?.update_key || group.offers[0]?.title || key),
           deviceCount: group.deviceIds.size,
           deviceLabel: group.deviceIds.size === 1 ? '1 device' : `${group.deviceIds.size} devices`,
           offerCount: group.offers.length,
@@ -633,6 +709,8 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
           ownership,
           maintenanceLabel: maintenance.label,
           maintenanceDetail: maintenance.detail,
+          libraryItemId: libraryItem?.id ?? singleLibraryItemId ?? null,
+          libraryItemName: libraryItem?.name ?? group.offers[0]?.ownership_library_item_name ?? null,
           libraryHref: libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null,
         } satisfies ApplicationMaintenanceRow
       })
@@ -689,60 +767,81 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
     )
   }, [applicationRows])
   const estimatedMatchingOffers = useMemo(() => {
-    if (offerDeviceId.trim()) return null
+    if (offerFilterQuery.trim()) return null
     if (offerSourceFilter === 'winget') return summaryQ.data?.winget_available ?? null
     if (offerSourceFilter === 'windows_update') {
       return summaryQ.data?.windows_update_available ?? null
     }
     return summaryQ.data?.total_available ?? null
-  }, [offerDeviceId, offerSourceFilter, summaryQ.data])
+  }, [offerFilterQuery, offerSourceFilter, summaryQ.data])
   const partialOfferWindow =
     estimatedMatchingOffers != null && offers.length < estimatedMatchingOffers
   const applicationCoverage = useMemo(
     () => summarizeApplicationCoverage(applicationSummary),
     [applicationSummary]
   )
-  const applicationCoverageMetrics = useMemo<ApplicationCoverageMetrics>(() => {
-    const wingetOffers = offers.filter((offer) => offer.source === 'winget')
-    const managedOffers = wingetOffers.filter(
-      (offer) => mapOfferOwnership(offer).state === 'managed_by_policy'
-    )
-    const libraryOnlyOffers = wingetOffers.filter(
-      (offer) => mapOfferOwnership(offer).state === 'library_managed'
-    )
-    const adHocOffers = wingetOffers.filter((offer) => mapOfferOwnership(offer).state === 'ad_hoc')
-    const managedDevices = new Set(managedOffers.map((offer) => offer.device_id))
-    const libraryOnlyDevices = new Set(libraryOnlyOffers.map((offer) => offer.device_id))
-    const adHocDevices = new Set(adHocOffers.map((offer) => offer.device_id))
-
-    return {
-      totalApplications: applicationSummary.total,
-      managedApplications: applicationSummary.managedByPolicy,
-      libraryBackedApplications:
-        applicationSummary.managedByPolicy + applicationSummary.libraryManaged,
-      libraryOnlyApplications: applicationSummary.libraryManaged,
-      adHocApplications: applicationSummary.adHoc,
-      managedOfferRows: managedOffers.length,
-      libraryBackedOfferRows: managedOffers.length + libraryOnlyOffers.length,
-      libraryOnlyOfferRows: libraryOnlyOffers.length,
-      adHocOfferRows: adHocOffers.length,
-      managedDevices: managedDevices.size,
-      libraryBackedDevices: new Set([
-        ...managedDevices.values(),
-        ...libraryOnlyDevices.values(),
-      ]).size,
-      libraryOnlyDevices: libraryOnlyDevices.size,
-      adHocDevices: adHocDevices.size,
-    }
-  }, [applicationSummary, offers])
   const onboardingSuggestions = useMemo(
     () =>
       applicationRows
-        .filter((row) => row.ownership.state === 'ad_hoc')
-        .slice(0, 3)
+        .filter(
+          (row) => row.ownership.state === 'ad_hoc' || row.ownership.state === 'library_managed'
+        )
+        .slice(0, 4)
         .map((row) => buildOnboardingSuggestion(row)),
     [applicationRows]
   )
+  const applicationRowByKey = useMemo(
+    () => new Map(applicationRows.map((row) => [row.key, row] as const)),
+    [applicationRows]
+  )
+  const policyOptions = useMemo(
+    () =>
+      (policiesQ.data?.items ?? []).map((item) => ({
+        value: item.id,
+        label: item.name ? `${item.name} (${shortId(item.id)})` : shortId(item.id),
+      })),
+    [policiesQ.data?.items]
+  )
+  const modalHasMatchedLibraryItem = Boolean(policyModalContext?.libraryItemId)
+
+  const buildPolicyActionContextFromRow = (
+    row: Pick<
+      ApplicationMaintenanceRow,
+      'key' | 'name' | 'updateKey' | 'libraryItemId' | 'libraryItemName' | 'libraryHref' | 'deviceCount' | 'deviceLabel' | 'offerCount' | 'ownership'
+    >
+  ): ApplicationPolicyActionContext => ({
+    key: row.key,
+    name: row.name,
+    updateKey: row.updateKey,
+    libraryItemId: row.libraryItemId,
+    libraryItemName: row.libraryItemName,
+    libraryHref: row.libraryHref,
+    deviceCount: row.deviceCount,
+    deviceLabel: row.deviceLabel,
+    offerCount: row.offerCount,
+    ownershipState: row.ownership.state,
+  })
+
+  const buildPolicyActionContextFromOffer = (
+    offer: adminApi.DeviceUpdateOfferRecord
+  ): ApplicationPolicyActionContext => {
+    const libraryItem = offer.ownership_library_item_id
+      ? softwareLibraryById.get(offer.ownership_library_item_id) ?? null
+      : null
+    const offerOwnership = mapOfferOwnership(offer)
+    return {
+      key: offer.id,
+      name: offer.title || offer.update_key || 'Unknown application',
+      updateKey: String(offer.update_key || offer.title || offer.id),
+      libraryItemId: libraryItem?.id ?? offer.ownership_library_item_id ?? null,
+      libraryItemName: libraryItem?.name ?? offer.ownership_library_item_name ?? null,
+      libraryHref: libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null,
+      deviceCount: 1,
+      deviceLabel: offer.device_hostname || shortId(offer.device_id),
+      offerCount: 1,
+      ownershipState: offerOwnership.state,
+    }
+  }
 
   const selectedSources = [
     ...(useWinget ? (['winget'] as const) : []),
@@ -790,6 +889,145 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
       queryClient.invalidateQueries({ queryKey: ['admin', 'integrations', 'insights', tenantId] }),
     ])
   }
+
+  const closePolicyModal = () => {
+    setPolicyModalContext(null)
+    setPolicyMode('create')
+    setPolicyName('')
+    setExistingPolicyId(null)
+    setCaptureName('')
+    setCapturePublisher('')
+    setCaptureWingetId('')
+  }
+
+  const openPolicyModal = (context: ApplicationPolicyActionContext) => {
+    setPolicyModalContext(context)
+    setPolicyMode(context.libraryItemId ? 'existing' : 'create')
+    setPolicyName(`${context.name} Standard`)
+    setExistingPolicyId(null)
+    setCaptureName(context.name)
+    setCapturePublisher('')
+    setCaptureWingetId(context.updateKey)
+  }
+
+  const savePolicyOwnershipM = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !policyModalContext) throw new Error('Application context is required')
+
+      let softwareItemId = policyModalContext.libraryItemId
+      let createdLibraryItemName: string | null = null
+      if (!softwareItemId) {
+        const resolvedName = captureName.trim() || policyModalContext.name
+        const resolvedWingetId = captureWingetId.trim() || policyModalContext.updateKey
+        if (!resolvedName) throw new Error('Library item name is required')
+        if (!resolvedWingetId) throw new Error('WinGet package id is required')
+
+        const createdLibraryItem = await api.createSoftwareLibraryItem({
+          scope: 'local',
+          tenantId,
+          body: {
+            name: resolvedName,
+            publisher: capturePublisher.trim() || null,
+            source_type: 'winget',
+            winget_id: resolvedWingetId,
+            active: true,
+          },
+        })
+        softwareItemId = createdLibraryItem.item.id
+        createdLibraryItemName = createdLibraryItem.item.name ?? resolvedName
+      }
+
+      if (!softwareItemId) throw new Error('Software Library item could not be resolved')
+
+      if (policyMode === 'create') {
+        const resolvedPolicyName = policyName.trim()
+        if (!resolvedPolicyName) throw new Error('Policy name is required')
+        if (
+          (policiesQ.data?.items ?? []).some(
+            (item) => String(item.name || '').trim().toLowerCase() === resolvedPolicyName.toLowerCase()
+          )
+        ) {
+          throw new Error('A policy with that name already exists. Choose a different name.')
+        }
+
+        const createdPolicy = await api.upsertPolicy({
+          name: resolvedPolicyName,
+          description: `Created from update triage for ${policyModalContext.name}.`,
+          schema_version: '1.0',
+          is_active: true,
+          document: {
+            resources: [
+              {
+                type: 'software.library_item',
+                id: softwareItemId,
+                ensure: 'present',
+              },
+            ],
+          },
+        })
+        return {
+          policyId: String(createdPolicy.policy_id || '').trim() || null,
+          policyName: resolvedPolicyName,
+          createdLibraryItemName,
+          addedToExistingPolicy: false,
+          alreadyPresent: false,
+        }
+      }
+
+      if (!existingPolicyId) throw new Error('Choose a policy to update')
+      const existingPolicy = await api.getPolicy(existingPolicyId)
+      const nextPolicy = buildPolicyDocumentWithSoftwareItem(existingPolicy.document, softwareItemId)
+      if (nextPolicy.alreadyPresent) {
+        return {
+          policyId: existingPolicy.id ?? existingPolicyId,
+          policyName: existingPolicy.name ?? 'Policy',
+          createdLibraryItemName,
+          addedToExistingPolicy: true,
+          alreadyPresent: true,
+        }
+      }
+
+      const updatedPolicy = await api.upsertPolicy({
+        name: existingPolicy.name,
+        description: existingPolicy.description ?? null,
+        schema_version: existingPolicy.schema_version ?? '1.0',
+        is_active: existingPolicy.is_active ?? true,
+        document: nextPolicy.document,
+      })
+      return {
+        policyId: String(updatedPolicy.policy_id || '').trim() || existingPolicyId,
+        policyName: existingPolicy.name ?? 'Policy',
+        createdLibraryItemName,
+        addedToExistingPolicy: true,
+        alreadyPresent: false,
+      }
+    },
+    onSuccess: async (result) => {
+      await Promise.all([
+        invalidateUpdates(),
+        queryClient.invalidateQueries({ queryKey: ['policies'] }),
+        queryClient.invalidateQueries({ queryKey: ['policies', 'operations-panel', tenantId] }),
+        queryClient.invalidateQueries({ queryKey: ['software-library-v2'] }),
+      ])
+      closePolicyModal()
+      showNotification({
+        title: result.alreadyPresent ? 'Policy already matched' : 'Policy ownership saved',
+        message: result.alreadyPresent
+          ? `${result.policyName} already includes this Software Library item.`
+          : result.addedToExistingPolicy
+            ? `${policyModalContext?.name || 'Application'} is now attached to ${result.policyName}.`
+            : `${result.createdLibraryItemName ? `${result.createdLibraryItemName} was captured and ` : ''}${result.policyName} was created.`,
+        color: 'green',
+      })
+    },
+    onError: (err) => {
+      showNotification({
+        title: 'Unable to save policy ownership',
+        message: adminApi.formatAdminError(err),
+        color: 'red',
+      })
+    },
+  })
 
   const pruneM = useMutation({
     mutationFn: (dryRun: boolean) =>
@@ -997,6 +1235,21 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
           </Paper>
         </SimpleGrid>
       </Paper>
+
+      <Alert color="gray" variant="light">
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <div>
+            <Text fw={600}>Recurring approvals and schedules live in Workflows.</Text>
+            <Text size="sm" c="dimmed">
+              Use Operations for live intervention and application triage. Use Workflows for
+              durable automation defaults and recurring update behavior.
+            </Text>
+          </div>
+          <Button component={Link} to="/ops/workflows" variant="light" color="gray">
+            Open Workflows
+          </Button>
+        </Group>
+      </Alert>
 
       <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="lg">
         <Paper p="lg" withBorder className={workspaceClasses.panelCard}>
@@ -1344,121 +1597,14 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
           </Alert>
         ) : null}
 
-        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm" mb="sm">
-          <Paper withBorder p="sm">
-            <Stack gap={6}>
-              <Text size="xs" tt="uppercase" fw={700} c="dimmed">
-                Policy Managed
-              </Text>
-              <Group justify="space-between" align="baseline">
-                <Text fw={800} size="xl">
-                  {coveragePercent(
-                    applicationCoverageMetrics.managedApplications,
-                    applicationCoverageMetrics.totalApplications
-                  )}
-                  %
-                </Text>
-                <Text size="sm" c="dimmed">
-                  {applicationCoverageMetrics.managedApplications}/
-                  {applicationCoverageMetrics.totalApplications || 0} apps
-                </Text>
-              </Group>
-              <Progress
-                color="olive"
-                value={coveragePercent(
-                  applicationCoverageMetrics.managedApplications,
-                  applicationCoverageMetrics.totalApplications
-                )}
-              />
-              <Text size="xs" c="dimmed">
-                {applicationCoverageMetrics.managedOfferRows} loaded offer row
-                {applicationCoverageMetrics.managedOfferRows === 1 ? '' : 's'} across{' '}
-                {applicationCoverageMetrics.managedDevices || 0} device
-                {applicationCoverageMetrics.managedDevices === 1 ? '' : 's'} are already governed
-                by policy.
-              </Text>
-            </Stack>
-          </Paper>
-
-          <Paper withBorder p="sm">
-            <Stack gap={6}>
-              <Text size="xs" tt="uppercase" fw={700} c="dimmed">
-                Library Backed
-              </Text>
-              <Group justify="space-between" align="baseline">
-                <Text fw={800} size="xl">
-                  {coveragePercent(
-                    applicationCoverageMetrics.libraryBackedApplications,
-                    applicationCoverageMetrics.totalApplications
-                  )}
-                  %
-                </Text>
-                <Text size="sm" c="dimmed">
-                  {applicationCoverageMetrics.libraryBackedApplications}/
-                  {applicationCoverageMetrics.totalApplications || 0} apps
-                </Text>
-              </Group>
-              <Progress
-                color="teal"
-                value={coveragePercent(
-                  applicationCoverageMetrics.libraryBackedApplications,
-                  applicationCoverageMetrics.totalApplications
-                )}
-              />
-              <Text size="xs" c="dimmed">
-                {applicationCoverageMetrics.libraryBackedOfferRows} loaded offer row
-                {applicationCoverageMetrics.libraryBackedOfferRows === 1 ? '' : 's'} across{' '}
-                {applicationCoverageMetrics.libraryBackedDevices || 0} device
-                {applicationCoverageMetrics.libraryBackedDevices === 1 ? '' : 's'} already map to
-                Baseliner ownership, even if policy is still missing.
-              </Text>
-            </Stack>
-          </Paper>
-
-          <Paper withBorder p="sm">
-            <Stack gap={6}>
-              <Text size="xs" tt="uppercase" fw={700} c="dimmed">
-                Ad Hoc Exposure
-              </Text>
-              <Group justify="space-between" align="baseline">
-                <Text fw={800} size="xl">
-                  {coveragePercent(
-                    applicationCoverageMetrics.adHocApplications,
-                    applicationCoverageMetrics.totalApplications
-                  )}
-                  %
-                </Text>
-                <Text size="sm" c="dimmed">
-                  {applicationCoverageMetrics.adHocApplications}/
-                  {applicationCoverageMetrics.totalApplications || 0} apps
-                </Text>
-              </Group>
-              <Progress
-                color="yellow"
-                value={coveragePercent(
-                  applicationCoverageMetrics.adHocApplications,
-                  applicationCoverageMetrics.totalApplications
-                )}
-              />
-              <Text size="xs" c="dimmed">
-                {applicationCoverageMetrics.adHocOfferRows} loaded offer row
-                {applicationCoverageMetrics.adHocOfferRows === 1 ? '' : 's'} across{' '}
-                {applicationCoverageMetrics.adHocDevices || 0} device
-                {applicationCoverageMetrics.adHocDevices === 1 ? '' : 's'} still have no Library
-                or policy owner.
-              </Text>
-            </Stack>
-          </Paper>
-        </SimpleGrid>
-
         {onboardingSuggestions.length > 0 ? (
           <Paper withBorder p="sm" mb="sm">
             <Group justify="space-between" align="flex-start" mb="xs" wrap="wrap">
               <div>
                 <Text fw={700}>Onboarding suggestions</Text>
                 <Text size="sm" c="dimmed">
-                  These applications are still showing up as raw update work. Start in Software
-                  Library so repeated installs do not stay ad hoc.
+                  Capture recurring software into Software Library and attach it to policy without
+                  leaving Operations.
                 </Text>
               </div>
               <Button component={Link} to="/library?tab=software" size="xs" variant="light" color="gray">
@@ -1472,29 +1618,47 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
                   <Table.Th>Application</Table.Th>
                   <Table.Th>Why now</Table.Th>
                   <Table.Th>Suggested path</Table.Th>
+                  <Table.Th>Action</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {onboardingSuggestions.map((suggestion) => (
-                  <Table.Tr key={suggestion.key}>
-                    <Table.Td>
-                      <Stack gap={2}>
-                        <Text size="sm" fw={600}>
-                          {suggestion.name}
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          {suggestion.context}
-                        </Text>
-                      </Stack>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{suggestion.reason}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{suggestion.action}</Text>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
+                {onboardingSuggestions.map((suggestion) => {
+                  const row = applicationRowByKey.get(suggestion.key)
+                  return (
+                    <Table.Tr key={suggestion.key}>
+                      <Table.Td>
+                        <Stack gap={2}>
+                          <Text size="sm" fw={600}>
+                            {suggestion.name}
+                          </Text>
+                          <Text size="xs" c="dimmed">
+                            {suggestion.context}
+                          </Text>
+                        </Stack>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">{suggestion.reason}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">{suggestion.action}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        {row ? (
+                          <Button
+                            size="xs"
+                            variant="light"
+                            color={row.ownership.state === 'library_managed' ? 'teal' : 'olive'}
+                            onClick={() => openPolicyModal(buildPolicyActionContextFromRow(row))}
+                          >
+                            {suggestion.ctaLabel}
+                          </Button>
+                        ) : (
+                          '—'
+                        )}
+                      </Table.Td>
+                    </Table.Tr>
+                  )
+                })}
               </Table.Tbody>
             </Table>
           </Paper>
@@ -1509,32 +1673,33 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
 
         <Table withTableBorder>
           <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Application</Table.Th>
-              <Table.Th>Devices</Table.Th>
-              <Table.Th>Ownership</Table.Th>
-              <Table.Th>Freshness</Table.Th>
-              <Table.Th>Version</Table.Th>
-              <Table.Th>Next step</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {offerSourceFilter === 'windows_update' ? (
               <Table.Tr>
-                <Table.Td colSpan={6}>
-                  <Text size="sm" c="dimmed">
-                    The applications view groups winget-backed software updates only. Switch the
-                    source filter back to `All sources` or `winget` to review application
+                <Table.Th>Application</Table.Th>
+                <Table.Th>Devices</Table.Th>
+                <Table.Th>Ownership</Table.Th>
+                <Table.Th>Freshness</Table.Th>
+                <Table.Th>Version</Table.Th>
+                <Table.Th>Next step</Table.Th>
+                <Table.Th>Action</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {offerSourceFilter === 'windows_update' ? (
+                <Table.Tr>
+                  <Table.Td colSpan={7}>
+                    <Text size="sm" c="dimmed">
+                      The applications view groups winget-backed software updates only. Switch the
+                      source filter back to `All sources` or `winget` to review application
                     ownership.
                   </Text>
                 </Table.Td>
-              </Table.Tr>
-            ) : visibleApplicationRows.length === 0 ? (
-              <Table.Tr>
-                <Table.Td colSpan={6}>
-                  <Text size="sm" c="dimmed">
-                    No application rows match the current filters. Queue a scan to populate winget
-                    offers, or broaden the filters.
+                </Table.Tr>
+              ) : visibleApplicationRows.length === 0 ? (
+                <Table.Tr>
+                  <Table.Td colSpan={7}>
+                    <Text size="sm" c="dimmed">
+                      No application rows match the current filters. Queue a scan to populate winget
+                      offers, or broaden the filters.
                   </Text>
                 </Table.Td>
               </Table.Tr>
@@ -1597,6 +1762,22 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
                       </Text>
                     </Stack>
                   </Table.Td>
+                  <Table.Td>
+                    {row.ownership.state === 'managed_by_policy' ? (
+                      <Text size="sm" c="dimmed">
+                        Governed
+                      </Text>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color={row.ownership.state === 'library_managed' ? 'teal' : 'olive'}
+                        onClick={() => openPolicyModal(buildPolicyActionContextFromRow(row))}
+                      >
+                        {managementButtonLabel(row.ownership.state)}
+                      </Button>
+                    )}
+                  </Table.Td>
                 </Table.Tr>
               ))
             )}
@@ -1622,181 +1803,407 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
 
       <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="lg">
         <Paper p="lg" withBorder className={workspaceClasses.panelCard}>
-          <Group justify="space-between" align="flex-end" mb="md">
-            <div>
-              <Text size="xs" tt="uppercase" fw={800} c="dimmed" style={{ letterSpacing: '0.12em' }}>
-                Inventory
-              </Text>
-              <Title order={4}>Detected update offers</Title>
-              <Text c="dimmed" size="sm">
-                Live inventory returned by the most recent device scans. Use this table when you
-                need device-level detail, Windows Update patches, or raw evidence behind the
-                grouped application view.
-              </Text>
-            </div>
-            <Group align="flex-end">
-              <TextInput
-                label="Device ID"
-                placeholder="Optional UUID"
-                value={offerDeviceId}
-                onChange={(event) => setOfferDeviceId(event.currentTarget.value)}
-                w={220}
-              />
+          <Stack gap="md">
+            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+              <div>
+                <Text size="xs" tt="uppercase" fw={800} c="dimmed" style={{ letterSpacing: '0.12em' }}>
+                  Raw evidence
+                </Text>
+                <Title order={4}>Detected update offers</Title>
+                <Text c="dimmed" size="sm">
+                  Keep this collapsed until you need device-level proof, Windows Update rows, or
+                  the raw offers behind grouped application triage. Filter by hostname first.
+                </Text>
+              </div>
+              <Group align="flex-end" wrap="wrap">
+                <TextInput
+                  label="Hostname"
+                  placeholder="Hostname or device id"
+                  value={offerFilterQuery}
+                  onChange={(event) => setOfferFilterQuery(event.currentTarget.value)}
+                  w={220}
+                />
+                <Select
+                  label="Source"
+                  value={offerSourceFilter}
+                  onChange={(value) =>
+                    setOfferSourceFilter((value as 'all' | UpdateSource | null) ?? 'all')
+                  }
+                  data={[
+                    { value: 'all', label: 'All sources' },
+                    { value: 'winget', label: 'winget' },
+                    { value: 'windows_update', label: 'Windows Update' },
+                  ]}
+                  w={170}
+                />
+                <Button
+                  variant="light"
+                  color="gray"
+                  onClick={() => setShowOfferInventory((current) => !current)}
+                >
+                  {showOfferInventory
+                    ? 'Hide raw offers'
+                    : `Show raw offers${filteredOffers.length > 0 ? ` (${filteredOffers.length})` : ''}`}
+                </Button>
+              </Group>
+            </Group>
+
+            <Group gap="xs">
+              <Badge variant="light" color="gray">
+                {filteredOffers.length === offers.length
+                  ? `${filteredOffers.length} loaded rows`
+                  : `${filteredOffers.length} of ${offers.length} rows`}
+              </Badge>
+              <Badge variant="light" color="blue">
+                {filteredOffers.filter((row) => row.source === 'windows_update').length} Windows Update
+              </Badge>
+              <Badge variant="light" color="teal">
+                {filteredOffers.filter((row) => row.ownership_state === 'library_managed').length} library-backed
+              </Badge>
+            </Group>
+
+            {showOfferInventory ? (
+              <ScrollArea h={420} type="auto">
+                <Table withTableBorder>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Device</Table.Th>
+                      <Table.Th>Source</Table.Th>
+                      <Table.Th>Title</Table.Th>
+                      <Table.Th>Version</Table.Th>
+                      <Table.Th>Ownership</Table.Th>
+                      <Table.Th>Freshness</Table.Th>
+                      <Table.Th>Action</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {filteredOffers.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={7}>
+                          <Text size="sm" c="dimmed">
+                            {offers.length === 0
+                              ? 'No detected updates yet. Queue a scan to populate this view.'
+                              : 'No detected updates match the current hostname filter.'}
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ) : (
+                      filteredOffers.map((row) => {
+                        const ownership = mapOfferOwnership(row)
+                        const freshness = mapOfferFreshness(row)
+                        const libraryItem =
+                          row.ownership_library_item_id &&
+                          softwareLibraryById.has(row.ownership_library_item_id)
+                            ? softwareLibraryById.get(row.ownership_library_item_id) ?? null
+                            : null
+                        const libraryHref = libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null
+                        const primaryDeviceLabel = row.device_hostname || shortId(row.device_id)
+                        const secondaryDeviceLabel = row.device_hostname ? shortId(row.device_id) : null
+                        const showManageAction =
+                          row.source === 'winget' && ownership.state !== 'managed_by_policy'
+                        return (
+                          <Table.Tr key={row.id}>
+                            <Table.Td>
+                              <Stack gap={2}>
+                                <Anchor component={Link} to={`/devices/${row.device_id}`} size="sm">
+                                  {primaryDeviceLabel}
+                                </Anchor>
+                                {secondaryDeviceLabel ? (
+                                  <Text size="xs" c="dimmed">
+                                    {secondaryDeviceLabel}
+                                  </Text>
+                                ) : null}
+                              </Stack>
+                            </Table.Td>
+                            <Table.Td>{prettySource(row.source)}</Table.Td>
+                            <Table.Td>{row.title}</Table.Td>
+                            <Table.Td>{row.available_version || row.current_version || '—'}</Table.Td>
+                            <Table.Td>
+                              <Stack gap={2}>
+                                <Badge variant="light" color={ownership.tone}>
+                                  {ownership.label}
+                                </Badge>
+                                <Text size="xs" c="dimmed">
+                                  {ownership.detail}
+                                </Text>
+                                {libraryHref ? (
+                                  <Anchor size="xs" component={Link} to={libraryHref}>
+                                    Library item
+                                  </Anchor>
+                                ) : null}
+                              </Stack>
+                            </Table.Td>
+                            <Table.Td>
+                              <Stack gap={2}>
+                                <Badge variant="light" color={freshness.tone}>
+                                  {freshness.label}
+                                </Badge>
+                                <Text size="xs" c="dimmed">
+                                  {freshness.detail}
+                                </Text>
+                              </Stack>
+                            </Table.Td>
+                            <Table.Td>
+                              {showManageAction ? (
+                                <Button
+                                  size="xs"
+                                  variant="light"
+                                  color={ownership.state === 'library_managed' ? 'teal' : 'olive'}
+                                  onClick={() => openPolicyModal(buildPolicyActionContextFromOffer(row))}
+                                >
+                                  {managementButtonLabel(ownership.state)}
+                                </Button>
+                              ) : (
+                                <Text size="sm" c="dimmed">
+                                  {row.source === 'windows_update' ? 'OS patch' : 'Governed'}
+                                </Text>
+                              )}
+                            </Table.Td>
+                          </Table.Tr>
+                        )
+                      })
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            ) : (
+              <Alert color="gray" variant="light">
+                Expand raw offers when you need host-level evidence, Windows Update rows, or a
+                one-off package ownership action. Use the hostname filter to narrow noisy fleets quickly.
+              </Alert>
+            )}
+          </Stack>
+        </Paper>
+
+        <Paper p="lg" withBorder className={workspaceClasses.panelCard}>
+          <Stack gap="md">
+            <Group justify="space-between" align="flex-end" wrap="wrap" mb="xs">
+              <div>
+                <Text size="xs" tt="uppercase" fw={800} c="dimmed" style={{ letterSpacing: '0.12em' }}>
+                  Activity
+                </Text>
+                <Title order={4}>Recent update commands</Title>
+                <Text c="dimmed" size="sm">
+                  Keep the command log bounded the same way as raw offers and filter down to the failures fast.
+                </Text>
+              </div>
               <Select
-                label="Source"
-                value={offerSourceFilter}
+                label="Status"
+                value={historyStatusFilter}
                 onChange={(value) =>
-                  setOfferSourceFilter((value as 'all' | UpdateSource | null) ?? 'all')
+                  setHistoryStatusFilter(
+                    (value as 'all' | 'pending' | 'leased' | 'succeeded' | 'failed' | null) ??
+                      'all'
+                  )
                 }
                 data={[
-                  { value: 'all', label: 'All sources' },
-                  { value: 'winget', label: 'winget' },
-                  { value: 'windows_update', label: 'Windows Update' },
+                  { value: 'all', label: 'All statuses' },
+                  { value: 'pending', label: 'Pending' },
+                  { value: 'leased', label: 'Leased' },
+                  { value: 'succeeded', label: 'Succeeded' },
+                  { value: 'failed', label: 'Failed' },
                 ]}
                 w={170}
               />
             </Group>
-          </Group>
 
-          <Table withTableBorder>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Device</Table.Th>
-                <Table.Th>Source</Table.Th>
-                <Table.Th>Title</Table.Th>
-                <Table.Th>Version</Table.Th>
-                <Table.Th>Ownership</Table.Th>
-                <Table.Th>Freshness</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {(offersQ.data ?? []).length === 0 ? (
-                <Table.Tr>
-                  <Table.Td colSpan={6}>
-                    <Text size="sm" c="dimmed">
-                      No detected updates yet. Queue a scan to populate this view.
-                    </Text>
-                  </Table.Td>
-                </Table.Tr>
-              ) : (
-                (offersQ.data ?? []).map((row) => {
-                  const ownership = mapOfferOwnership(row)
-                  const freshness = mapOfferFreshness(row)
-                  const libraryItem =
-                    row.ownership_library_item_id &&
-                    softwareLibraryById.has(row.ownership_library_item_id)
-                      ? softwareLibraryById.get(row.ownership_library_item_id) ?? null
-                      : null
-                  const libraryHref = libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null
-                  return (
-                    <Table.Tr key={row.id}>
-                      <Table.Td>
-                        <Text component={Link} to={`/devices/${row.device_id}`} size="sm">
-                          {row.device_id}
+            <Group gap="xs">
+              <Badge variant="light" color="gray">
+                {filteredHistory.length} shown
+              </Badge>
+              <Badge variant="light" color="red">
+                {filteredHistory.filter((row) => row.status === 'failed').length} failed
+              </Badge>
+            </Group>
+
+            <ScrollArea h={420} type="auto">
+              <Table withTableBorder>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Device</Table.Th>
+                    <Table.Th>Action</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Started</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {filteredHistory.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={4}>
+                        <Text size="sm" c="dimmed">
+                          No update command history matches the current filter.
                         </Text>
                       </Table.Td>
-                      <Table.Td>{prettySource(row.source)}</Table.Td>
-                      <Table.Td>{row.title}</Table.Td>
-                      <Table.Td>{row.available_version || row.current_version || '—'}</Table.Td>
-                      <Table.Td>
-                        <Stack gap={2}>
-                          <Badge variant="light" color={ownership.tone}>
-                            {ownership.label}
-                          </Badge>
-                          <Text size="xs" c="dimmed">
-                            {ownership.detail}
-                          </Text>
-                          {libraryHref ? (
-                            <Anchor size="xs" component={Link} to={libraryHref}>
-                              Library item
-                            </Anchor>
-                          ) : null}
-                        </Stack>
-                      </Table.Td>
-                      <Table.Td>
-                        <Stack gap={2}>
-                          <Badge variant="light" color={freshness.tone}>
-                            {freshness.label}
-                          </Badge>
-                          <Text size="xs" c="dimmed">
-                            {freshness.detail}
-                          </Text>
-                        </Stack>
-                      </Table.Td>
                     </Table.Tr>
-                  )
-                })
-              )}
-            </Table.Tbody>
-          </Table>
-        </Paper>
-
-        <Paper p="lg" withBorder className={workspaceClasses.panelCard}>
-          <Group justify="space-between" align="flex-end" mb="md">
-            <div>
-              <Text size="xs" tt="uppercase" fw={800} c="dimmed" style={{ letterSpacing: '0.12em' }}>
-                Activity
-              </Text>
-              <Title order={4}>Recent update commands</Title>
-              <Text c="dimmed" size="sm">
-                Watch live command flow and filter down to failures while validating agent
-                behavior.
-              </Text>
-            </div>
-            <Select
-              label="Status"
-              value={historyStatusFilter}
-              onChange={(value) =>
-                setHistoryStatusFilter(
-                  (value as 'all' | 'pending' | 'leased' | 'succeeded' | 'failed' | null) ??
-                    'all'
-                )
-              }
-              data={[
-                { value: 'all', label: 'All statuses' },
-                { value: 'pending', label: 'Pending' },
-                { value: 'leased', label: 'Leased' },
-                { value: 'succeeded', label: 'Succeeded' },
-                { value: 'failed', label: 'Failed' },
-              ]}
-              w={170}
-            />
-          </Group>
-
-          <Table withTableBorder>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Device</Table.Th>
-                <Table.Th>Action</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Created</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {filteredHistory.length === 0 ? (
-                <Table.Tr>
-                  <Table.Td colSpan={4}>
-                    <Text size="sm" c="dimmed">
-                      No update command history matches the current filter.
-                    </Text>
-                  </Table.Td>
-                </Table.Tr>
-              ) : (
-                filteredHistory.map((row) => (
-                  <Table.Tr key={row.command_id}>
-                    <Table.Td>{row.device_hostname || row.device_id}</Table.Td>
-                    <Table.Td>{row.action}</Table.Td>
-                    <Table.Td>
-                      <Badge color={historyBadgeColor(row.status)}>{row.status}</Badge>
-                    </Table.Td>
-                    <Table.Td>{new Date(row.created_at).toLocaleString()}</Table.Td>
-                  </Table.Tr>
-                ))
-              )}
-            </Table.Tbody>
-          </Table>
+                  ) : (
+                    filteredHistory.map((row) => (
+                      <Table.Tr key={row.command_id}>
+                        <Table.Td>
+                          <Stack gap={2}>
+                            <Text size="sm">{row.device_hostname || shortId(row.device_id)}</Text>
+                            {row.device_hostname ? (
+                              <Text size="xs" c="dimmed">
+                                {shortId(row.device_id)}
+                              </Text>
+                            ) : null}
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm" tt="capitalize">
+                            {row.action}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Badge color={historyBadgeColor(row.status)}>{row.status}</Badge>
+                        </Table.Td>
+                        <Table.Td>
+                          <Stack gap={2}>
+                            <Text size="sm">{relativeTimeLabelFrom(row.created_at)}</Text>
+                            <Text size="xs" c="dimmed">
+                              {formatTimestampLabel(row.created_at)}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))
+                  )}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          </Stack>
         </Paper>
       </SimpleGrid>
+
+      <Modal
+        opened={Boolean(policyModalContext)}
+        onClose={closePolicyModal}
+        title={policyModalContext ? `Manage ${policyModalContext.name}` : 'Manage application'}
+        centered
+        size="lg"
+      >
+        {policyModalContext ? (
+          <Stack gap="md">
+            <Alert color="blue" variant="light">
+              <Stack gap={4}>
+                <Text fw={600}>{policyModalContext.name}</Text>
+                <Text size="sm">
+                  {policyModalContext.offerCount} loaded offer row
+                  {policyModalContext.offerCount === 1 ? '' : 's'} on {policyModalContext.deviceLabel}.
+                </Text>
+              </Stack>
+            </Alert>
+
+            {modalHasMatchedLibraryItem ? (
+              <Paper withBorder p="sm">
+                <Stack gap={4}>
+                  <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                    Matched Software Library item
+                  </Text>
+                  <Text fw={600}>
+                    {policyModalContext.libraryItemName || policyModalContext.name}
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    This package already matches Software Library. Attach it to policy or create a
+                    new standard now.
+                  </Text>
+                  {policyModalContext.libraryHref ? (
+                    <Anchor component={Link} to={policyModalContext.libraryHref} size="sm">
+                      Open library item
+                    </Anchor>
+                  ) : null}
+                </Stack>
+              </Paper>
+            ) : (
+              <Paper withBorder p="sm">
+                <Stack gap="sm">
+                  <div>
+                    <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                      Capture to Software Library
+                    </Text>
+                    <Text size="sm" c="dimmed">
+                      Capture the package first, then attach it to policy in the same flow.
+                    </Text>
+                  </div>
+                  <TextInput
+                    label="Library item name"
+                    value={captureName}
+                    onChange={(event) => setCaptureName(event.currentTarget.value)}
+                  />
+                  <TextInput
+                    label="Publisher"
+                    placeholder="Optional publisher"
+                    value={capturePublisher}
+                    onChange={(event) => setCapturePublisher(event.currentTarget.value)}
+                  />
+                  <TextInput
+                    label="WinGet package id"
+                    value={captureWingetId}
+                    onChange={(event) => setCaptureWingetId(event.currentTarget.value)}
+                  />
+                </Stack>
+              </Paper>
+            )}
+
+            <Paper withBorder p="sm">
+              <Stack gap="sm">
+                <div>
+                  <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+                    Policy ownership
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    Create a new policy or append this library item to an existing policy.
+                  </Text>
+                </div>
+                <Select
+                  label="Policy action"
+                  value={policyMode}
+                  onChange={(value) => setPolicyMode((value as 'create' | 'existing' | null) ?? 'create')}
+                  data={[
+                    { value: 'create', label: 'Create new policy' },
+                    { value: 'existing', label: 'Add to existing policy' },
+                  ]}
+                />
+
+                {policyMode === 'create' ? (
+                  <TextInput
+                    label="Policy name"
+                    value={policyName}
+                    onChange={(event) => setPolicyName(event.currentTarget.value)}
+                    placeholder="Mozilla Firefox Standard"
+                  />
+                ) : (
+                  <>
+                    <Select
+                      label="Existing policy"
+                      value={existingPolicyId}
+                      onChange={setExistingPolicyId}
+                      data={policyOptions}
+                      placeholder={policyOptions.length === 0 ? 'No active policies available' : 'Choose a policy'}
+                      searchable
+                      nothingFoundMessage="No policies found"
+                    />
+                    {policyOptions.length === 0 ? (
+                      <Alert color="yellow" variant="light">
+                        No active policies are available yet. Switch to `Create new policy` to
+                        continue.
+                      </Alert>
+                    ) : null}
+                  </>
+                )}
+              </Stack>
+            </Paper>
+
+            <Group justify="flex-end">
+              <Button variant="default" onClick={closePolicyModal}>
+                Cancel
+              </Button>
+              <Button onClick={() => savePolicyOwnershipM.mutate()} loading={savePolicyOwnershipM.isPending}>
+                Save ownership
+              </Button>
+            </Group>
+          </Stack>
+        ) : null}
+      </Modal>
 
       <ConfirmDangerModal
         opened={confirmOpen}

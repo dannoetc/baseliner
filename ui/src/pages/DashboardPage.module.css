@@ -2,7 +2,7 @@
     position: relative;
     min-height: 100vh;
     padding: 24px;
-    padding-bottom: 100px; /* Space for the dock */
+    padding-bottom: 120px; /* Space for the dock */
     background-color: var(--mantine-color-gray-0);
     font-family: 'IBM Plex Sans', sans-serif;
     overflow-x: hidden;
@@ -27,50 +27,93 @@
 
 /* Base Glass Card */
 .glassCard {
+    --card-rim-start: rgba(255, 255, 255, 0.94);
+    --card-rim-mid: rgba(244, 236, 219, 0.82);
+    --card-rim-end: rgba(173, 190, 144, 0.46);
     position: relative;
     background: rgba(255, 255, 255, 0.7);
     backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.4);
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    border-radius: 24px; /* Default for lg */
     overflow: visible !important;
+    transition: transform 0.2s ease;
+    isolation: isolate;
 }
 
-/* L-Bracket Aura via Pseudo-Element */
+.glassCard::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: inherit;
+    background: linear-gradient(135deg, var(--card-rim-start) 0%, var(--card-rim-mid) 46%, var(--card-rim-end) 100%);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.96;
+    -webkit-mask:
+        linear-gradient(#fff 0 0) content-box,
+        linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+        linear-gradient(#fff 0 0) content-box,
+        linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+}
+
+.glassCard > * {
+    position: relative;
+    z-index: 1;
+}
+
+/* 
+   CONTOUR RIM HIGHLIGHT (The 'L-Bracket' Refinement) 
+   Follows rounding, tapers off at ends, feels like a glow highlight.
+*/
 .auraBox::after {
     content: '';
     position: absolute;
-    bottom: -2px;
-    left: -2px;
-    width: calc(100% + 2px);
-    height: calc(100% + 2px);
-    border-bottom: 2px solid rgba(0, 0, 0, 0.1);
-    border-left: 2px solid rgba(0, 0, 0, 0.1);
+    inset: -2px; /* Wrap slightly outside */
+    border-bottom: 2.5px solid var(--aura-color, rgba(0,0,0,0.1));
+    border-left: 2.5px solid var(--aura-color, rgba(0,0,0,0.1));
+    border-radius: inherit; /* MATCH THE CARD ROUNDING */
     pointer-events: none;
-    z-index: -1;
-    transition: all 0.3s ease;
+    z-index: 5;
+    /* Taper the ends of the L-shape so it's not a harsh line */
+    mask-image: linear-gradient(45deg, black 20%, transparent 80%);
+    -webkit-mask-image: linear-gradient(45deg, black 20%, transparent 80%);
+    transition: all 0.4s ease;
+}
+
+/* Specific Brackets with Glow */
+.headerAura {
+    border-radius: 32px; /* xl radius */
 }
 
 .headerAura::after {
-    border-bottom-color: var(--mantine-color-olive-6);
-    border-left-color: var(--mantine-color-olive-6);
-    filter: drop-shadow(-4px 4px 8px rgba(116, 129, 92, 0.2));
+    --aura-color: var(--mantine-color-olive-6);
+    --card-rim-mid: rgba(234, 241, 219, 0.84);
+    --card-rim-end: rgba(108, 139, 61, 0.5);
+    filter: drop-shadow(-4px 4px 6px rgba(116, 129, 92, 0.3));
 }
 
 @keyframes triageHeartbeat {
-    0% { opacity: 0.3; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.2)); }
-    50% { opacity: 1; filter: drop-shadow(-6px 6px 12px rgba(247, 157, 77, 0.5)); }
-    100% { opacity: 0.3; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.2)); }
+    0% { opacity: 0.4; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.3)); }
+    50% { opacity: 1; filter: drop-shadow(-8px 8px 14px rgba(247, 157, 77, 0.6)); }
+    100% { opacity: 0.4; filter: drop-shadow(-4px 4px 6px rgba(247, 157, 77, 0.3)); }
 }
 
 .triageAuraActive::after {
-    border-bottom-color: var(--mantine-color-orange-5);
-    border-left-color: var(--mantine-color-orange-5);
+    --aura-color: var(--mantine-color-orange-5);
+    --card-rim-mid: rgba(255, 232, 212, 0.84);
+    --card-rim-end: rgba(222, 132, 59, 0.52);
     animation: triageHeartbeat 4s infinite cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .pulseAura::after {
-    border-bottom-color: var(--mantine-color-olive-5);
-    border-left-color: var(--mantine-color-olive-5);
-    filter: drop-shadow(-4px 4px 8px rgba(116, 129, 92, 0.15));
+    --aura-color: var(--mantine-color-olive-5);
+    --card-rim-mid: rgba(236, 242, 224, 0.82);
+    --card-rim-end: rgba(131, 157, 91, 0.5);
+    filter: drop-shadow(-4px 4px 8px rgba(116, 129, 92, 0.2));
 }
 
 /* Floating Command Dock */
@@ -86,23 +129,22 @@
     background: rgba(255, 255, 255, 0.85);
     backdrop-filter: blur(16px);
     border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.5);
+    border: 1.5px solid rgba(255, 255, 255, 0.6);
     box-shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.15);
 }
 
 .commandDock::after {
     content: '';
     position: absolute;
-    bottom: -2px;
-    left: -2px;
-    width: calc(100% + 2px);
-    height: calc(100% + 2px);
-    border-bottom: 2.5px solid var(--mantine-color-gray-4);
-    border-left: 2.5px solid var(--mantine-color-gray-4);
+    inset: -2px;
+    border-bottom: 3px solid var(--mantine-color-gray-4);
+    border-left: 3px solid var(--mantine-color-gray-4);
     border-radius: 18px;
     pointer-events: none;
     z-index: -1;
-    filter: drop-shadow(-4px 4px 10px rgba(0, 0, 0, 0.05));
+    mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+    -webkit-mask-image: linear-gradient(45deg, black 10%, transparent 70%);
+    filter: drop-shadow(-4px 4px 10px rgba(0, 0, 0, 0.08));
 }
 
 .pulseStrip {
@@ -112,7 +154,7 @@
     border: 1px solid var(--mantine-color-gray-2);
     margin-bottom: 4px;
     cursor: pointer;
-    transition: all 0.1s ease;
+    transition: all 0.15s ease;
 }
 
 .pulseStrip:hover {
@@ -124,7 +166,7 @@
 /* Vector Trace Analyzer Styles */
 .traceContainer {
     position: relative;
-    height: 220px;
+    height: 200px;
     background: rgba(15, 20, 18, 0.94);
     backdrop-filter: blur(12px);
     border-radius: 14px;
@@ -144,7 +186,6 @@
         linear-gradient(to bottom, rgba(108, 139, 61, 0.1) 1.5px, transparent 1.5px);
 }
 
-/* Graticule Readouts */
 .graticule {
     position: absolute;
     font-family: 'IBM Plex Mono', monospace;
@@ -173,7 +214,7 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 30px 0; /* SYNCED with Chart layout padding */
+    padding: 30px 0;
     pointer-events: none;
     z-index: 15;
 }
@@ -254,11 +295,42 @@
     opacity: 0.5;
 }
 
-/* MOBILE REFINEMENTS - No changes to Desktop */
+/* Live Signal Pulse Animation with Radiating Ripple */
+@keyframes signalPulseCore {
+    0% { transform: scale(0.85); opacity: 0.8; }
+    50% { transform: scale(1.1); opacity: 1; }
+    100% { transform: scale(0.85); opacity: 0.8; }
+}
+
+@keyframes signalRipple {
+    0% { transform: scale(1); opacity: 0.6; border-width: 1.5px; }
+    100% { transform: scale(3.5); opacity: 0; border-width: 0.5px; }
+}
+
+.liveDot {
+    position: relative;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--mantine-color-neon-5); /* Neon Signal Green from theme.ts */
+    box-shadow: 0 0 8px var(--mantine-color-neon-5), 0 0 14px rgba(204, 255, 0, 0.4);
+    animation: signalPulseCore 2s infinite ease-in-out;
+}
+
+.liveDot::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    border: 1.5px solid var(--mantine-color-neon-5);
+    animation: signalRipple 2s infinite cubic-bezier(0.4, 0, 0.2, 1);
+    pointer-events: none;
+}
+
 @media (max-width: 48em) {
     .dashboardRoot {
         padding: 12px;
-        padding-bottom: 120px;
+        padding-bottom: 140px;
     }
 
     .headerGroupMobile {

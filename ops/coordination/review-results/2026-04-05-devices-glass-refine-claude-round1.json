@@ -1,0 +1,157 @@
+Permission wasn't granted for the file write. Here is the review result JSON directly:
+
+```json
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "claude",
+  "round": 1,
+  "role": "proposal",
+  "packet": "ops/coordination/review-packets/2026-04-05-devices-glass-refine.json",
+  "summary": "The yellow cast originates from a single root cause: the glass card gradient uses olive.0–olive.2 (#F4F5F1 → #D4D8B7), the warmest band of the palette, as its primary surface color. These shades sit in the yellow-green zone and their warmth is amplified by the 16px backdrop blur, which diffuses the page background through the card. The fix is surgical: shift the gradient base from warm olive.0 to neutral gray.0 (#F8F7F7), reduce the warm terminal stop to a trace of cool olive.6 (#74815C at very low alpha), and harmonize the border and table divider to the same cooler register. This keeps the glass personality and the olive palette intact while moving the perceptual temperature from warm-amber toward the cool-forest-green end that operators associate with a technical instrument.",
+  "intent": {
+    "primary_user": "endpoint compliance operator",
+    "primary_job": "Scan device inventory at a glance and distinguish management actions from navigation links.",
+    "experience_goal": "Technical, high-end glass aesthetic that reads as cool forest-green, not amber. Cohesive with the dark sidebar and Dashboard center glass.",
+    "must_preserve": [
+      "existing product color system in ui/src/theme.ts — no new color tokens",
+      "existing route structure and functional logic",
+      "glass card visual personality (translucency, blur, contour rim highlight)",
+      "neon live-dot indicator behavior",
+      "L-bracket hover affordance on Fleet Matrix rows"
+    ],
+    "avoid": [
+      "introducing colors outside the current olive/gray/dark palette",
+      "broad layout changes",
+      "cosmetic churn unrelated to the yellow-cast complaint",
+      "reducing translucency so far the glass effect disappears"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "DeviceList",
+      "category": "color",
+      "severity": "S2",
+      "problem": "Glass card gradient anchors at olive.0 (#F4F5F1) and terminates at olive.2 (#D4D8B7). These are the warmest-hue entries in the olive ramp — both skew toward yellow-green. The 16px backdrop blur multiplies this warmth by diffusing whatever lies behind the card (typically the gray.0 page background, itself faintly warm). The result is a pervasive amber/yellow tint across all device cards.",
+      "evidence": {
+        "user_report": ["Glass cards look 'sooooo yellow'."],
+        "screenshots": [
+          ".artifacts/ui-audit/devices-current-yellow-full.png",
+          ".artifacts/ui-audit/devices-current-yellow-header.png"
+        ],
+        "code": [
+          "ui/src/pages/DevicesPage.module.css:79-90 (.glassCard — background gradient rgba(244,245,241,0.75) → rgba(212,216,183,0.5))"
+        ]
+      },
+      "impact": "Warm cast undermines the 'technical instrument' experience goal. Operators expect a cool, precise tool; yellow/amber reads as casual or consumer-grade.",
+      "design_principle": "Perceptual temperature should be set deliberately. Using the warmest palette band as the dominant surface color defeats a cool-toned experience goal."
+    },
+    {
+      "id": "F-02",
+      "screen": "DeviceList",
+      "category": "color",
+      "severity": "S3",
+      "problem": "Glass card border uses rgba(173,190,131,0.25) — equivalent to olive.3 (#BDC697), which is yellow-green. The table-header divider also uses rgba(173,190,131,0.30). These warm borders reinforce the yellow cast at every card edge and column boundary.",
+      "evidence": {
+        "user_report": ["Glass cards look too yellow."],
+        "screenshots": [".artifacts/ui-audit/devices-current-yellow-header.png"],
+        "code": [
+          "ui/src/pages/DevicesPage.module.css:87 (.glassCard border rgba(173,190,131,0.25))",
+          "ui/src/pages/DevicesPage.module.css:121 (.inventoryTableContainer th border rgba(173,190,131,0.30))"
+        ]
+      },
+      "impact": "Borders are high-contrast elements. Warm olive.3 borders draw the eye to yellow edges, compounding the surface gradient problem.",
+      "design_principle": "Border color should reinforce the surface's perceptual temperature, not contrast against it in the warm direction."
+    },
+    {
+      "id": "F-03",
+      "screen": "DeviceList",
+      "category": "interaction",
+      "severity": "S3",
+      "problem": "The Manage Groups button 'blends in or is too bright depending on state'. A filled olive.6 button on a warm-olive glass background has low contrast when the glass background is warm, and feels harsh when the content behind the glass is dark. The button lacks a stable visual contract with its container across background conditions.",
+      "evidence": {
+        "user_report": ["Manage Groups button blends in or is too bright depending on state."],
+        "screenshots": [".artifacts/ui-audit/devices-current-yellow-full.png"],
+        "code": ["ui/src/pages/DevicesPage.tsx"]
+      },
+      "impact": "Operators cannot reliably locate the primary group management action. Discoverability is degraded by background-state dependence.",
+      "design_principle": "Critical management actions must be visually stable across all background states and must not rely on background absence for legibility."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Replace the .glassCard gradient stops. Current: rgba(244,245,241,0.75) → rgba(212,216,183,0.5). Proposed: rgba(248,247,247,0.82) → rgba(116,129,92,0.07). The base shifts from warm olive.0 to neutral gray.0 (#F8F7F7); the terminal shifts from yellow-green olive.2 to a trace of cool olive.6 (#74815C). Keep backdrop-filter: blur(16px), box-shadow, and gradient angle unchanged.",
+      "why": "gray.0 (#F8F7F7) is already used for surface backgrounds throughout DeviceDetailPage.module.css (.pulseTile, .activityRow, .historyCard) and reads as perceptually neutral. Olive.6 at 7% alpha at the terminal provides the faintest cool-forest-green tint — the same token used for the L-bracket hover border and aura rim — keeping the card coherent with existing affordances without introducing new tokens.",
+      "constraints": [
+        "Use only existing palette tokens: gray.0 (#F8F7F7) and olive.6 (#74815C).",
+        "Do not change backdrop-filter blur amount.",
+        "Do not alter card dimensions, padding, radius, or layout."
+      ],
+      "acceptance": [
+        "Glass cards no longer read as yellow or amber at 1440x900.",
+        "Cards remain visually distinct from the page background (not flat white).",
+        "Translucency effect still visible when page background shows through."
+      ],
+      "playwright_checks": [
+        "cd ui && npx playwright test e2e/devices-yellow-audit.spec.ts — screenshot diff against pre-pass baseline shows cooler card tone.",
+        "Cards visually distinct from gray.0 page background at 1440x900."
+      ]
+    },
+    {
+      "id": "P-02",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Shift .glassCard border and .inventoryTableContainer th divider from olive.3-equivalent rgba(173,190,131,0.25/0.30) to olive.6-equivalent rgba(116,129,92,0.18).",
+      "why": "olive.6 (#74815C) is a gray-green, not a yellow-green. At 0.18 alpha it provides the same subtle structural boundary as the existing 0.25 border without the warm hue contribution. Aligns with the aura rim already at rgba(108,139,61,0.3), moving border tone into the same cooler family.",
+      "constraints": [
+        "Keep border alpha in range 0.15–0.20.",
+        "Do not change border-radius or border-width."
+      ],
+      "acceptance": [
+        "Card edges do not read as yellow-green at any zoom level.",
+        "Border remains visible against the page background."
+      ],
+      "playwright_checks": [
+        "Header row divider visible as cool gray-green, not olive-yellow, in header screenshot."
+      ]
+    },
+    {
+      "id": "P-03",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Switch the Manage Groups button to Mantine variant='outline' color='olive'. This gives the button a predictable appearance — a cool olive ring — independent of the glass card's current fill value.",
+      "why": "Outline buttons carry no fill, so they are immune to background-bleed contrast problems. The olive.6 border token is already the trusted accent in this component (L-bracket, aura rim). An outline variant is also lower visual weight than filled, which is appropriate for a management action that is not the page's primary CTA.",
+      "constraints": [
+        "Use Mantine Button variant='outline' color='olive' — no new custom CSS required.",
+        "Do not change button placement, label, or routing."
+      ],
+      "acceptance": [
+        "Button legible in both empty-state and populated-state.",
+        "Button does not visually dominate the header section.",
+        "Contrast ratio ≥ 3:1 against glass card background."
+      ],
+      "playwright_checks": [
+        "Manage Groups button visible and legible in header screenshot at 1440x900.",
+        "Button appearance consistent between populated and empty device list states."
+      ]
+    }
+  ],
+  "challenges_to_prior": [],
+  "open_questions": [
+    "Does .headerAura::after (rgba(108,139,61,0.3)) also contribute to yellow perception at the header? Shifting to rgba(116,129,92,0.25) would harmonize it with P-01/P-02, but needs screenshot confirmation before touching the header aura.",
+    "Does the page background (gray.0 #F8F7F7) contribute to the warm cast, or is the yellow entirely glass-card-local? If the background still reads warm post-fix, a follow-up pass should audit DashboardPage.module.css for warm gradients bleeding into the devices route.",
+    "Should backdrop-filter blur be reduced from 16px to 12px now that the gradient is cooler? Less blur means less color bleed from behind. Risk: may flatten the glass feel. Recommend leaving unchanged for this pass and reassessing from post-fix screenshots."
+  ],
+  "next_round_focus": [
+    "Verify P-01's gradient reads as genuinely cooler and not merely lighter/flatter — risk is that dropping olive.2 makes cards feel like plain white surfaces rather than glass.",
+    "Pressure-test P-03's outline button in both populated-table and empty-state: does the outline still feel intentional when there are zero devices?",
+    "Confirm the aura rim and L-bracket hover remain the dominant olive accents after the card surface is cooled — they should now pop more against the neutral gray base, which is the intended hierarchy."
+  ]
+}
+```
+
+**Root cause summary:** `olive.0`–`olive.2` are the warm yellow-green entries in the ramp. They're fine as semantic success-surface tokens but wrong as a glass card base. The proposal shifts the surface to `gray.0` + a trace of `olive.6` — same palette, cooler register, no new tokens. The border and divider follow the same token swap. The button fix is a single Mantine prop change.

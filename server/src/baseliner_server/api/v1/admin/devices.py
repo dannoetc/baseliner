@@ -118,6 +118,12 @@ from baseliner_server.schemas.device_commands import (
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
 from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.policy import EffectivePolicyResponse
+from baseliner_server.services.updates import (
+    clean_update_terminal_output,
+    is_update_command,
+    sanitize_update_command_data,
+    sanitize_update_command_json_text,
+)
 from baseliner_server.schemas.run_detail import RunItemDetail
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_capabilities import (
@@ -1001,6 +1007,9 @@ def _command_to_record(
 ) -> DeviceCommandRecord:
     output = row.output if include_output else None
     error = row.error if include_output else None
+    if include_output and is_update_command(row):
+        output = sanitize_update_command_json_text(output)
+        error = clean_update_terminal_output(error) or None
     output = _truncate_text(output, limit_bytes=truncate_bytes)
     error = _truncate_text(error, limit_bytes=truncate_bytes)
 
@@ -1447,7 +1456,11 @@ def list_device_command_events(
                 phase=event.phase,
                 level=event.level,
                 message=event.message,
-                data=event.data if isinstance(event.data, dict) else {},
+                data=(
+                    sanitize_update_command_data(event.data)
+                    if is_update_command(row) and isinstance(event.data, dict)
+                    else event.data if isinstance(event.data, dict) else {}
+                ),
                 created_at=event.created_at,
             )
             for event in rows

@@ -224,6 +224,7 @@ export interface DeviceUpdateOfferRecord {
   id: string;
   tenant_id: string;
   device_id: string;
+  device_hostname?: string | null;
   source: "winget" | "windows_update" | string;
   update_key: string;
   title: string;

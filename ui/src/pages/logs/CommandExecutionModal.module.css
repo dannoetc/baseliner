@@ -188,6 +188,20 @@
   min-height: 0;
 }
 
+.evidenceNotice {
+  border: 1px solid rgba(190, 136, 52, 0.28);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: linear-gradient(180deg, rgba(255, 247, 228, 0.92), rgba(252, 241, 214, 0.9));
+}
+
+.evidencePanel {
+  border: 1px solid rgba(120, 127, 111, 0.16);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: rgba(251, 250, 248, 0.96);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .timelineRow {
     transition: none;

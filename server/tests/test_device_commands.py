@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -11,6 +12,7 @@ from baseliner_server.db.models import (
     AdminScope,
     Device,
     DeviceCommand,
+    DeviceCommandEvent,
     DeviceCommandStatus,
     DeviceCommandType,
     ScriptLibraryItem,
@@ -150,6 +152,70 @@ def test_get_device_command_detail_coerces_legacy_non_object_payload(
     body = resp.json()
     assert body["id"] == str(cmd.id)
     assert body["payload"] == {}
+
+
+def test_get_device_command_detail_sanitizes_update_spinner_output(
+    client: TestClient, db, admin_headers
+):
+    device = _create_device(db, token="tok-update-cleanup")
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={"source": "updates", "op": "update_install", "trigger": "manual_api"},
+        status=DeviceCommandStatus.failed,
+        created_at=_utcnow(),
+        output=(
+            '{"stdout":"winget stdout line 1\\n|\\n/\\nwinget stdout line 2",'
+            '"stderr":"timeout before cleanup\\n|\\n/\\n-\\n\\\\\\ntimeout after 1800s"}'
+        ),
+        error=(
+            "update_install source=winget exit_code=124: timeout after 1800s"
+            " | stdout_tail=winget stdout line 1\n|\n/\nwinget stdout line 2"
+        ),
+    )
+    db.add(cmd)
+    db.flush()
+    db.add(
+        DeviceCommandEvent(
+            tenant_id=DEFAULT_TENANT_ID,
+            command_id=cmd.id,
+            device_id=device.id,
+            sequence=1,
+            phase="execute",
+            level="error",
+            message="Command execution failed.",
+            data={
+                "error": (
+                    "update_install source=winget exit_code=124: timeout after 1800s"
+                    "\n|\n/\n-\n\\"
+                )
+            },
+            created_at=_utcnow(),
+        )
+    )
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd.id}",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    output = json.loads(body["output"])
+    assert output["stdout"] == "winget stdout line 1\nwinget stdout line 2"
+    assert output["stderr"] == "timeout before cleanup\ntimeout after 1800s"
+    assert "\n|\n" not in body["error"]
+    assert "\n/\n" not in body["error"]
+
+    events = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd.id}/events",
+        headers=admin_headers,
+    )
+    assert events.status_code == 200, events.text
+    event_data = events.json()["items"][0]["data"]
+    assert "\n|\n" not in event_data["error"]
+    assert "\n/\n" not in event_data["error"]
 
 
 def test_cancel_device_command_pending_and_leased(client: TestClient, db, admin_headers):

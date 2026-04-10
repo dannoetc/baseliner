@@ -21,6 +21,7 @@ from baseliner_server.db.models import (
     RunStatus,
     StepStatus,
 )
+from baseliner_server.services import proof_of_control as proof_of_control_service
 from baseliner_server.services.compliance_controls import sync_policy_resource_controls
 from sqlalchemy import func, select
 
@@ -496,6 +497,238 @@ def test_proof_of_control_endpoints_and_run_detail(client, db, admin_headers):
     )
     assert download.status_code == 200, download.text
     assert download.headers.get("content-type") == "application/zip"
+
+
+def test_same_run_remediation_materializes_closed_exposure_window(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROOF-SAME-RUN")
+    started_at = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    ended_at = datetime(2026, 4, 1, 10, 6, tzinfo=timezone.utc)
+
+    run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.apply,
+        started_at=started_at,
+        ended_at=ended_at,
+        policy_snapshot={"policy_id": str(policy.id), "policy_name": "ReportPack"},
+        summary={"items_total": 1, "items_changed": 1},
+    )
+    db.add(run)
+    db.flush()
+    db.add(
+        RunItem(
+            tenant_id=DEFAULT_TENANT_ID,
+            run_id=run.id,
+            resource_type="winget.package",
+            resource_id="notepad++.notepad++",
+            name="Notepad++",
+            ordinal=1,
+            compliant_before=False,
+            compliant_after=True,
+            changed=True,
+            status_detect=StepStatus.fail,
+            status_remediate=StepStatus.ok,
+            status_validate=StepStatus.ok,
+            evidence={"observed": "disabled", "desired": "enabled"},
+            controls_json=[
+                {
+                    "framework": "CIS-Controls-v8",
+                    "control_id": "4.1",
+                    "title": "Secure configuration process",
+                    "severity": "high",
+                }
+            ],
+            error={},
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+    )
+    db.commit()
+
+    windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
+        headers=admin_headers,
+    )
+    assert windows.status_code == 200, windows.text
+    payload = windows.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["status"] == "remediated"
+    assert payload["items"][0]["exposure_duration_seconds"] == 360
+
+
+def test_materialize_backfills_missing_same_run_window_from_existing_proof_record(
+    client, db, admin_headers
+):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROOF-BACKFILL")
+    run_started_at = datetime(2026, 4, 2, 9, 0, tzinfo=timezone.utc)
+    event_at = datetime(2026, 4, 2, 9, 4, tzinfo=timezone.utc)
+
+    db.add(
+        ProofRecord(
+            tenant_id=DEFAULT_TENANT_ID,
+            source_run_id=uuid.uuid4(),
+            source_run_item_id=uuid.uuid4(),
+            device_id=device.id,
+            device_key=device.device_key,
+            hostname=device.hostname,
+            baseline_pack_id=policy.id,
+            baseline_pack_name="ReportPack",
+            policy_id=policy.id,
+            policy_name="ReportPack",
+            framework="CIS-Controls-v8",
+            control_id="4.1",
+            control_title="Secure configuration process",
+            severity="high",
+            resource_type="winget.package",
+            resource_id="notepad++.notepad++",
+            status="remediated",
+            event_at=event_at,
+            source_run_started_at=run_started_at,
+            source_run_ended_at=event_at,
+            pre_state_json={"compliant": False, "status_detect": "fail"},
+            post_state_json={"compliant": True, "status_validate": "ok"},
+            remediation_json={"changed": True, "status_remediate": "ok"},
+            validation_json={"status_validate": "ok", "compliant_after": True},
+            source_evidence_json={"observed": "disabled", "desired": "enabled"},
+            links_json={},
+        )
+    )
+    db.commit()
+
+    windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
+        headers=admin_headers,
+    )
+    assert windows.status_code == 200, windows.text
+    payload = windows.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["status"] == "remediated"
+    assert payload["items"][0]["exposure_duration_seconds"] == 240
+    assert payload["items"][0]["latest_proof_record_id"] is not None
+
+
+def test_materialize_incrementally_scans_only_new_run_items_for_baseline_pack(
+    client, db, admin_headers, monkeypatch
+):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROOF-INCREMENTAL")
+
+    first_started_at = datetime(2026, 4, 3, 9, 0, tzinfo=timezone.utc)
+    first_ended_at = datetime(2026, 4, 3, 9, 3, tzinfo=timezone.utc)
+    first_run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.apply,
+        started_at=first_started_at,
+        ended_at=first_ended_at,
+        policy_snapshot={"policy_id": str(policy.id), "policy_name": "ReportPack"},
+        summary={"items_total": 1, "items_changed": 1},
+    )
+    db.add(first_run)
+    db.flush()
+    first_item = RunItem(
+        tenant_id=DEFAULT_TENANT_ID,
+        run_id=first_run.id,
+        resource_type="winget.package",
+        resource_id="notepad++.notepad++",
+        name="Notepad++",
+        ordinal=1,
+        compliant_before=False,
+        compliant_after=True,
+        changed=True,
+        status_detect=StepStatus.fail,
+        status_remediate=StepStatus.ok,
+        status_validate=StepStatus.ok,
+        evidence={"observed": "disabled", "desired": "enabled"},
+        controls_json=[
+            {
+                "framework": "CIS-Controls-v8",
+                "control_id": "4.1",
+                "title": "Secure configuration process",
+                "severity": "high",
+            }
+        ],
+        error={},
+        started_at=first_started_at,
+        ended_at=first_ended_at,
+    )
+    db.add(first_item)
+    db.commit()
+
+    first_windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
+        headers=admin_headers,
+    )
+    assert first_windows.status_code == 200, first_windows.text
+    assert first_windows.json()["total"] == 1
+
+    second_started_at = datetime(2026, 4, 3, 10, 0, tzinfo=timezone.utc)
+    second_ended_at = datetime(2026, 4, 3, 10, 4, tzinfo=timezone.utc)
+    second_run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.apply,
+        started_at=second_started_at,
+        ended_at=second_ended_at,
+        policy_snapshot={"policy_id": str(policy.id), "policy_name": "ReportPack"},
+        summary={"items_total": 1, "items_changed": 1},
+    )
+    db.add(second_run)
+    db.flush()
+    second_item = RunItem(
+        tenant_id=DEFAULT_TENANT_ID,
+        run_id=second_run.id,
+        resource_type="winget.package",
+        resource_id="notepad++.notepad++",
+        name="Notepad++",
+        ordinal=1,
+        compliant_before=False,
+        compliant_after=True,
+        changed=True,
+        status_detect=StepStatus.fail,
+        status_remediate=StepStatus.ok,
+        status_validate=StepStatus.ok,
+        evidence={"observed": "disabled", "desired": "enabled"},
+        controls_json=[
+            {
+                "framework": "CIS-Controls-v8",
+                "control_id": "4.1",
+                "title": "Secure configuration process",
+                "severity": "high",
+            }
+        ],
+        error={},
+        started_at=second_started_at,
+        ended_at=second_ended_at,
+    )
+    db.add(second_item)
+    db.commit()
+
+    seen_run_item_ids: list[uuid.UUID] = []
+    original_control_payload = proof_of_control_service._control_payload
+
+    def _tracking_control_payload(db_session, *, run, item):
+        seen_run_item_ids.append(item.id)
+        return original_control_payload(db_session, run=run, item=item)
+
+    monkeypatch.setattr(proof_of_control_service, "_control_payload", _tracking_control_payload)
+
+    second_windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
+        headers=admin_headers,
+    )
+    assert second_windows.status_code == 200, second_windows.text
+    assert second_windows.json()["total"] == 2
+    assert seen_run_item_ids == [second_item.id]
 
 
 def test_run_detail_does_not_materialize_proof_records(client, db, admin_headers):

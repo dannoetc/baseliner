@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$ServerUrl = "",
+    [switch]$SkipEnroll,
     [string]$PayloadBaseUrl = "",
     [string]$ManifestUrl = "",
     [string]$HashManifestUrl = "",
@@ -80,6 +81,21 @@ function Download-File {
     Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination
 }
 
+function Get-CommonProgramDataRoot {
+    $programData = [Environment]::GetFolderPath("CommonApplicationData")
+    if (-not $programData) { $programData = "C:\ProgramData" }
+    return $programData
+}
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Content
+    )
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
+}
+
 function Resolve-HashManifestUrl {
     if ($HashManifestUrl) {
         return $HashManifestUrl
@@ -109,6 +125,7 @@ function Parse-HashManifest {
         $hash = ($parts[0] ?? "").Trim().ToLowerInvariant()
         $rel = ($parts[1] ?? "").Trim().TrimStart('*')
         if (-not $hash -or -not $rel) { continue }
+        if ($rel -in @("manifest.txt", "manifest.sha256")) { continue }
         $map[$rel] = $hash
     }
 
@@ -158,9 +175,156 @@ function Copy-LocalPayload {
     Copy-Item -Recurse -Force -Path (Join-Path $SourceDir "*") -Destination $DestinationDir
 }
 
+function Get-PowerShellHostPath {
+    try {
+        $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
+        if ($pwsh -and $pwsh.Source) {
+            return $pwsh.Source
+        }
+    }
+    catch {
+    }
+
+    $systemRoot = $env:SystemRoot
+    if (-not $systemRoot) { $systemRoot = "C:\Windows" }
+    $windowsPowerShell = Join-Path $systemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (Test-Path -LiteralPath $windowsPowerShell) {
+        return $windowsPowerShell
+    }
+    return "powershell.exe"
+}
+
+function Quote-PowerShellSingleQuoted {
+    param([Parameter(Mandatory)][string]$Value)
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function Invoke-SchtasksOrThrow {
+    param(
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][string]$Action
+    )
+
+    $output = & schtasks.exe @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $text = (($output | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine).Trim()
+        throw "schtasks.exe $Action failed (exit_code=$LASTEXITCODE). Args: $($Arguments -join ' ')`nOutput:`n$text"
+    }
+}
+
+function Start-DeferredServiceUpdateTask {
+    param(
+        [Parameter(Mandatory)][string]$InstallerPath,
+        [Parameter(Mandatory)][string[]]$InstallerArgs,
+        [Parameter(Mandatory)][string]$WorkDir,
+        [Parameter(Mandatory)][string]$Stamp
+    )
+
+    $programData = Get-CommonProgramDataRoot
+    $logsDir = Join-Path $programData "Baseliner\logs"
+    if (-not (Test-Path -LiteralPath $logsDir)) {
+        New-Item -ItemType Directory -Force -Path $logsDir | Out-Null
+    }
+
+    $taskName = "Baseliner Agent Update $Stamp"
+    if (-not (Test-Path -LiteralPath $WorkDir)) {
+        New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+    }
+    $helperPath = Join-Path $WorkDir "Continue-BaselinerAgentUpdate.ps1"
+    $helperTranscriptPath = Join-Path $logsDir ("deferred-update-" + $Stamp + ".log")
+    $installerPathLiteral = Quote-PowerShellSingleQuoted -Value $InstallerPath
+    $helperTranscriptLiteral = Quote-PowerShellSingleQuoted -Value $helperTranscriptPath
+    $taskNameLiteral = Quote-PowerShellSingleQuoted -Value $taskName
+    $installerArgsJson = ConvertTo-Json -Compress -Depth 8 $InstallerArgs
+    $installerArgsJsonLiteral = Quote-PowerShellSingleQuoted -Value $installerArgsJson
+
+    $helper = @"
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+`$ErrorActionPreference = 'Stop'
+`$taskName = $taskNameLiteral
+`$installerPath = $installerPathLiteral
+`$helperTranscriptPath = $helperTranscriptLiteral
+`$installerArgsJson = $installerArgsJsonLiteral
+`$installerArgs = @()
+foreach (`$value in @((`$installerArgsJson | ConvertFrom-Json))) {
+    `$installerArgs += [string]`$value
+}
+`$transcriptStarted = `$false
+
+try {
+    `$transcriptDir = Split-Path -Parent `$helperTranscriptPath
+    if (`$transcriptDir -and -not (Test-Path -LiteralPath `$transcriptDir)) {
+        New-Item -ItemType Directory -Force -Path `$transcriptDir | Out-Null
+    }
+    Start-Transcript -Path `$helperTranscriptPath -Force | Out-Null
+    `$transcriptStarted = `$true
+}
+catch {
+    Write-Host ('[WARN] Failed to start deferred update transcript: ' + `$_)
+}
+
+try {
+    Write-Host ('[INFO] Deferred service update helper starting: ' + `$taskName)
+    Start-Sleep -Seconds 15
+    & `$installerPath @installerArgs
+    `$exitCode = `$LASTEXITCODE
+    Write-Host ('[INFO] Deferred installer exit code: ' + `$exitCode)
+    exit `$exitCode
+}
+catch {
+    Write-Host ('[FAIL] Deferred installer threw: ' + `$_)
+    exit 1
+}
+finally {
+    try {
+        & schtasks.exe /Delete /TN `$taskName /F 2>`$null | Out-Null
+    }
+    catch {
+    }
+    if (`$transcriptStarted) {
+        try {
+            Stop-Transcript | Out-Null
+        }
+        catch {
+        }
+    }
+}
+"@
+
+    Write-Utf8NoBom -Path $helperPath -Content $helper
+
+    $powerShellExe = Get-PowerShellHostPath
+    $startAt = (Get-Date).AddMinutes(5)
+    $scheduledDate = $startAt.ToString("MM/dd/yyyy")
+    $scheduledTime = $startAt.ToString("HH:mm")
+    $taskCommand = '"' + $powerShellExe + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $helperPath + '"'
+
+    & schtasks.exe /Delete /TN $taskName /F 2>$null | Out-Null
+    Invoke-SchtasksOrThrow -Action "create" -Arguments @(
+        "/Create",
+        "/TN", $taskName,
+        "/SC", "ONCE",
+        "/SD", $scheduledDate,
+        "/ST", $scheduledTime,
+        "/RU", "SYSTEM",
+        "/RL", "HIGHEST",
+        "/TR", $taskCommand,
+        "/F"
+    )
+    Invoke-SchtasksOrThrow -Action "run" -Arguments @("/Run", "/TN", $taskName)
+
+    return @{
+        task_name = $taskName
+        helper_path = $helperPath
+        transcript_path = $helperTranscriptPath
+    }
+}
+
 if (-not $TranscriptPath) {
-    $programData = [Environment]::GetFolderPath("CommonApplicationData")
-    if (-not $programData) { $programData = "C:\ProgramData" }
+    $programData = Get-CommonProgramDataRoot
     $TranscriptPath = Join-Path $programData ("Baseliner\logs\update-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
 }
 Start-UpdateTranscriptIfPossible -Path $TranscriptPath
@@ -177,6 +341,10 @@ if ($EnrollToken -and ($BulkTokenId -or $BulkSecret)) {
 }
 if (($BulkTokenId -and -not $BulkSecret) -or ($BulkSecret -and -not $BulkTokenId)) {
     Write-Host "[FAIL] -BulkTokenId and -BulkSecret must be provided together."
+    exit 1
+}
+if ($ReEnroll -and $SkipEnroll) {
+    Write-Host "[FAIL] -SkipEnroll and -ReEnroll cannot be used together."
     exit 1
 }
 
@@ -216,7 +384,12 @@ if (-not $ManifestUrl) {
 $HashManifestUrl = Resolve-HashManifestUrl
 
 $stamp = Get-Date -Format "yyyyMMddHHmmss"
-$workDir = Join-Path $env:TEMP "baseliner-agent-update-$stamp"
+$programData = Get-CommonProgramDataRoot
+$workRoot = Join-Path $programData "Baseliner\updates"
+if (-not (Test-Path -LiteralPath $workRoot)) {
+    New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
+}
+$workDir = Join-Path $workRoot $stamp
 if (Test-Path -LiteralPath $workDir) {
     Remove-Item -Recurse -Force -LiteralPath $workDir
 }
@@ -253,7 +426,7 @@ else {
 }
 
 $entries = Get-Content -LiteralPath $manifestPath | ForEach-Object { $_.Trim() } | Where-Object {
-    $_ -and -not $_.StartsWith("#")
+    $_ -and -not $_.StartsWith("#") -and $_ -notin @("manifest.txt", "manifest.sha256")
 }
 if (-not $entries -or $entries.Count -lt 2) {
     Write-Host "[FAIL] Payload manifest is empty or invalid: $ManifestUrl"
@@ -290,12 +463,14 @@ if (-not (Test-Path -LiteralPath $installer)) {
 if (-not $DeviceKey) {
     $DeviceKey = $env:COMPUTERNAME
 }
-$programData = [Environment]::GetFolderPath("CommonApplicationData")
-if (-not $programData) { $programData = "C:\ProgramData" }
 $tokenPath = Join-Path $programData "Baseliner\device_token.dpapi"
 $hasExistingToken = Test-Path -LiteralPath $tokenPath
 $hasEnrollmentMaterial = (-not [string]::IsNullOrWhiteSpace($EnrollToken)) -or (-not [string]::IsNullOrWhiteSpace($BulkTokenId))
-$requiresEnrollment = $ReEnroll.IsPresent -or (-not $hasExistingToken)
+$requiresEnrollment = $ReEnroll.IsPresent -or ((-not $SkipEnroll.IsPresent) -and (-not $hasExistingToken))
+
+if ($SkipEnroll.IsPresent -and -not $hasExistingToken) {
+    Write-Host "[WARN] -SkipEnroll was requested but no device token was found. The updater will proceed without bootstrap enrollment."
+}
 
 if ($requiresEnrollment -and -not $hasEnrollmentMaterial) {
     Write-Host "[FAIL] This device is not enrolled. Pass -EnrollToken or -BulkTokenId/-BulkSecret so the updater can complete bootstrap enrollment."
@@ -340,6 +515,24 @@ else {
     $installerArgs = @("-ServerUrl", $ServerUrl, "-SkipEnroll", "-StartNow")
     if ($TenantId) {
         $installerArgs += @("-TenantId", $TenantId)
+    }
+}
+
+if (-not $requiresEnrollment) {
+    $existingService = Get-Service -Name "BaselinerAgent" -ErrorAction SilentlyContinue
+    if ($existingService) {
+        Write-Host "[INFO] Scheduling deferred service update to avoid self-update file locking."
+        try {
+            $deferred = Start-DeferredServiceUpdateTask -InstallerPath $installer -InstallerArgs $installerArgs -WorkDir $workDir -Stamp $stamp
+            Write-Host ("[OK] Deferred service update task started: " + $deferred.task_name)
+            Write-Host ("[INFO] Deferred helper script: " + $deferred.helper_path)
+            Write-Host ("[INFO] Deferred helper transcript: " + $deferred.transcript_path)
+            Stop-UpdateTranscriptIfStarted
+            exit 0
+        }
+        catch {
+            Write-Host ("[WARN] Deferred service update scheduling failed; falling back to inline installer: " + $_)
+        }
     }
 }
 

@@ -111,15 +111,20 @@ def evaluate_rule(
 
     if isinstance(rule, StringRule):
         matched = False
+        needle = rule.value.casefold()
         if isinstance(field_value, str):
+            haystack = field_value.casefold()
             if rule.op == "contains":
-                matched = rule.value in field_value
+                matched = needle in haystack
             elif rule.op == "starts_with":
-                matched = field_value.startswith(rule.value)
+                matched = haystack.startswith(needle)
             elif rule.op == "ends_with":
-                matched = field_value.endswith(rule.value)
+                matched = haystack.endswith(needle)
         elif isinstance(field_value, list) and rule.op == "contains":
-            matched = rule.value in field_value
+            matched = any(
+                item.casefold() == needle if isinstance(item, str) else item == rule.value
+                for item in field_value
+            )
         return matched, {
             "op": rule.op,
             "field": rule.field,

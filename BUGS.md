@@ -51,6 +51,548 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260409-003
+
+- Status: `resolved`
+- Severity: `S4`
+- First seen: `2026-04-09 23:48 UTC`
+- Last updated: `2026-04-09 23:48 UTC`
+- Reported by: `dashboard operator regression report`
+- Owner: `codex`
+- Area: `ui / dashboard card chrome`
+- Environment: `local workspace`, dashboard page
+
+#### Symptoms
+- Dashboard cards lost the stylized gradient-style perimeter treatment and read as flat white cards.
+- The header, triage, pulse, and system-asset cards no longer matched the established dashboard border language shown in earlier operator screenshots.
+
+#### Reproduction
+1. Open the dashboard page.
+2. Inspect the major cards on the page.
+3. Observe a plain border and L-bracket accent without the former gradient perimeter rim.
+
+#### Evidence
+- Operator-provided before/after screenshots on `2026-04-09`.
+- Git history review showed earlier dashboard card edge treatments in commits:
+  - `ade35f7e` (`UI: Add Analog-Future character (Grain, Prism Edge, Liquid Aura)`)
+  - `ede33811` (`UI: Implement Sun-kissed Glass Bento dashboard layout`)
+- Current `ui/src/pages/DashboardPage.module.css` no longer defined a dedicated gradient perimeter layer for `.glassCard`.
+
+#### Impact
+- The dashboard regressed visually and the primary surfaces lost distinct separation from the page background.
+- Operators lost a recognizable visual affordance used to scan card boundaries quickly.
+
+#### Root Cause
+- Dashboard card styling drifted toward a plain translucent border plus an L-bracket pseudo-element.
+- Earlier gradient edge treatments were removed during later visual refinements, leaving no dedicated perimeter rim on `.glassCard`.
+
+#### Resolution
+- Restored a scoped gradient perimeter rim on dashboard cards in `ui/src/pages/DashboardPage.module.css` using a non-invasive `::before` border layer.
+- Kept the current dashboard layout and existing aura accents intact.
+- Added a stylesheet regression test in `ui/src/pages/DashboardPage.test.tsx` so the gradient rim layer and mask-based border cutout are checked explicitly.
+
+#### Verification
+- `npm test -- DashboardPage.test.tsx --run`
+- Verified the dashboard stylesheet now defines:
+  - `.glassCard::before`
+  - `linear-gradient(135deg, ...)`
+  - `-webkit-mask-composite: xor`
+  - `mask-composite: exclude`
+
+#### Next Step
+- None for this defect.
+
+### BUG-20260409-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-09 19:51 UTC`
+- Last updated: `2026-04-09 20:05 UTC`
+- Reported by: `operator compliance UI investigation`
+- Owner: `codex`
+- Area: `compliance / proof-of-control materialization and export`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Compliance proof-of-control windows appeared empty even though the tenant had historical control-remediation activity.
+- Operators reported effectively zero proof-of-control evidence being exportable from the Compliance UI.
+- DB Check had remediated proof records and at least one completed proof export, but the window-driven proof summary/export surface remained empty.
+
+#### Reproduction
+1. Open DB Check Compliance and inspect the proof-of-control window list.
+2. Observe zero windows.
+3. Query live tenant data:
+   - `proof_records` contains remediated entries.
+   - `exposure_windows` contains zero rows.
+   - `evidence_exports` contains a completed `requested_by='proof_of_control'` export.
+4. Inspect recent proof-backed runs and observe run items shaped like:
+   - `compliant_before=false`
+   - `compliant_after=true`
+   - `status_detect=fail`
+   - `status_remediate=ok`
+   - `status_validate=ok`
+
+#### Evidence
+- Live DB Check tenant counts at `2026-04-09 19:51 UTC`:
+  - `proof_records`: `76`
+  - `proof_records.status='remediated'`: `76`
+  - `proof_records.status='noncompliant'`: `0`
+  - `exposure_windows`: `0`
+  - `evidence_exports requested_by='proof_of_control'`: `1 completed`
+- The completed proof export row was:
+  - export id `5a634e32-7d6a-426f-8edf-8b96c8612e66`
+  - created `2026-04-09 19:50:14 UTC`
+  - completed `2026-04-09 19:50:15 UTC`
+- Every sampled proof-backed run item was a same-run closure:
+  - detect failed
+  - remediation succeeded
+  - validation succeeded
+  - no prior open exposure window existed for the control/resource scope
+- Live proof record check:
+  - `closing_without_window`: `76`
+
+#### Impact
+- The proof-of-control UI understates evidence by showing no exposure windows for same-run detect/remediate activity.
+- Proof exports can complete successfully while still producing an empty window ledger, which makes the exported proof look absent or incomplete.
+- Existing historical proof data is not operator-usable for audit timelines until the missing windows are synthesized.
+
+#### Root Cause
+- `materialize_proof_of_control(...)` treated same-run detect-and-remediate items as a closing proof record (`remediated`) but only created/closed exposure windows when a prior open window already existed.
+- Baseliner's common run shape is a single apply run that starts noncompliant and ends compliant. Those runs produced `ProofRecord(status='remediated')` rows without ever opening or backfilling an `ExposureWindow`.
+- The proof export path is window-driven for its CSV summary, so a tenant with only same-run closures could appear to have no proof windows despite having proof records and completed exports.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/proof_of_control.py` to synthesize a remediated exposure window for same-run closure records using run start time as the first observed noncompliant timestamp and run end time as remediation time.
+- Added a backfill pass so existing remediated proof records without windows are repaired on the next materialization/export call.
+- Added regression coverage in `server/tests/test_compliance_reports_api.py` for:
+  - fresh same-run remediation materialization
+  - backfill of already-materialized remediated proof records with missing windows
+
+#### Verification
+- Live DB Check investigation via Postgres/Kubernetes MCP before rollout:
+  - confirmed `76` remediated proof records, `0` exposure windows, and `1` completed proof export
+- Local regression suite:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py`
+- Live rollout:
+  - released clean commit `23c54ed4` to DB Check
+  - tenant API/compliance-worker rolled to `baseliner-api:release-23c54ed4-20260409200221`
+- Live post-rollout verification:
+  - direct service materialization for NIST pack returned `18` windows
+  - direct service materialization for SOC2 pack returned `58` windows
+  - read-only DB verification after backfill showed `76` total `exposure_windows`, all `remediated`
+  - passive public tenant API read now returns non-empty proof windows:
+    - `GET /api/v1/tenants/b1002faf-9dae-4f94-a233-e9d51224d0aa/proof-of-control/windows?...` -> `total: 18` for NIST pack
+  - fresh proof export completed:
+    - export id `c88ea819-6be7-4156-bd6d-b7fbe68ff45c`
+    - size `4246`
+    - checksum `a6d6d9826bc36a067a3679922355151214ebae01ee126c568e6de84573b72811`
+  - downloaded ZIP contents:
+    - `proof_of_control.csv`
+    - `proof_records.json`
+    - `manifest.json`
+  - `proof_of_control.csv` now has `19` rows including data rows such as:
+    - `NIST-800-53 / SI-2 / remediated / exposure_duration_seconds=117`
+
+#### Next Step
+- None for this defect.
+
+### BUG-20260409-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-09 20:07 UTC`
+- Last updated: `2026-04-09 20:34 UTC`
+- Reported by: `live DB Check rollout verification`
+- Owner: `codex`
+- Area: `compliance / explicit proof materialization on tenant API path`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Explicit proof materialization requests routed through the tenant API can drive the DB Check API pod into `OOMKilled`.
+- Public requests to:
+  - `GET /api/v1/tenants/{tenant_id}/proof-of-control/windows?...&materialize=true`
+  returned `502`/`503` during verification.
+- The passive proof windows read path continued to work after windows were backfilled.
+
+#### Reproduction
+1. Roll DB Check to commit `23c54ed4`.
+2. Call the tenant proof windows endpoint with `materialize=true` against a non-empty tenant history.
+3. Observe the public API return `502`/`503`.
+4. Inspect the live API pod.
+5. Observe `Last State: OOMKilled` and restart count increments.
+
+#### Evidence
+- Public failures during verification:
+  - `GET https://api-dbcheck1771548489.baseliner.online/api/v1/tenants/.../proof-of-control/windows?...&materialize=true` -> `502`
+  - `GET https://api-dbcheck1771548489.baseliner.online/version` temporarily returned `503`
+- Pod inspection:
+  - `baseliner-dbcheck1771548489-api-777b75b4c-frrct`
+  - `Last State: Terminated`
+  - `Reason: OOMKilled`
+  - `Exit Code: 137`
+- The same materialization succeeded when routed directly through the cluster service, one request at a time, which indicates the proof logic itself can complete but the tenant API path still has insufficient headroom or unsafe request-path characteristics for this tenant history.
+
+#### Impact
+- Operators can still destabilize the tenant API by invoking explicit proof backfill from the public proof endpoints.
+- Export/materialization paths remain risky on tenants with real historical run volume even after the proof-window backfill fix is deployed.
+
+#### Root Cause
+- `materialize_proof_of_control(...)` still rebuilt proof synchronously inside the interactive API request and did so with unbounded eager loads:
+  - loaded tenant proof state into Python collections
+  - loaded matching apply runs and run items with `.all()`
+  - applied the `baseline_pack_id` filter after fetching rows instead of constraining the SQL query
+- On DB Check's real tenant history, that request-path shape could exceed the API pod's `1Gi` memory limit and trigger `OOMKilled`.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/proof_of_control.py` to bound request-path materialization:
+  - serialize tenant materialization with a row lock so duplicate requests do not stack memory on the API pod
+  - stream candidate run rows instead of loading the full result set into Python
+  - use an incremental watermark for pack-scoped materialization so repeat calls only scan runs newer than the latest proof record for that pack
+  - push the `baseline_pack_id` filter into SQL instead of filtering packs in Python after fetch
+- Added regression coverage in `server/tests/test_compliance_reports_api.py` to verify a second pack-scoped materialization pass only processes newly added run items.
+- Rolled clean commit `7e4485c2` to DB Check as `baseliner-api:release-7e4485c2-20260409203032`.
+
+#### Verification
+- `kubectl describe pod baseliner-dbcheck1771548489-api-777b75b4c-frrct`
+- public tenant API `materialize=true` requests returning `502`/`503`
+- direct cluster-service materialization succeeding for the same packs
+- Local regression suite:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py`
+- Clean rollout regression suite:
+  - `ENV=test PYTHONPATH=/tmp/baseliner-proof-oom-rollout/server/src /opt/baseliner/.venv/bin/pytest -q /tmp/baseliner-proof-oom-rollout/server/tests/test_compliance_reports_api.py`
+- Live rollout:
+  - released clean commit `7e4485c2` to DB Check
+  - API/compliance-worker rolled to `release-7e4485c2-20260409203032`
+- Live public verification after rollout:
+  - new API pod `baseliner-dbcheck1771548489-api-7679ff6bc8-nmxxh` stayed at `restartCount=0`
+  - `GET /api/v1/tenants/b1002faf-9dae-4f94-a233-e9d51224d0aa/proof-of-control/windows?...&materialize=true` returned `200` twice through the public endpoint
+  - first request completed in `2.373606s`
+  - second request completed in `1.164392s`
+  - pod logs showed both requests returned `200 OK` with no restarts or readiness failures
+
+#### Next Step
+- None for this defect.
+
+### BUG-20260408-001
+
+- Status: `triaged`
+- Severity: `S4`
+- First seen: `2026-04-08 15:38 UTC`
+- Last updated: `2026-04-08 15:40 UTC`
+- Reported by: `operator live verification`
+- Owner: `codex`
+- Area: `public agent feed / edge content typing`
+- Environment: `https://feed.baseliner.online/agent/...`
+
+#### Symptoms
+- Public agent updater URLs serve the correct PowerShell script body, but the response header reports `content-type: application/json`.
+- The mismatch affects both:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`
+  - `https://feed.baseliner.online/agent/releases/0.19.2/Update-BaselinerAgent.ps1`
+
+#### Reproduction
+1. Run `curl -fsSI https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`.
+2. Observe `content-type: application/json`.
+3. Run `curl -fsS https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1 | sed -n '1,8p'`.
+4. Observe the body is a valid PowerShell script starting with `[CmdletBinding()]`.
+
+#### Evidence
+- `2026-04-08 15:38 UTC`:
+  - `curl -fsSI https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1` -> `200`, `content-type: application/json`
+  - `curl -fsSI https://feed.baseliner.online/agent/releases/0.19.2/Update-BaselinerAgent.ps1` -> `200`, `content-type: application/json`
+- Body verification:
+  - `curl -fsS https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1 | sed -n '1,8p'`
+  - response begins with `[CmdletBinding()]`
+- Hash verification:
+  - public `latest` updater -> `fb35589eea34ef1e05655df290bae2c031705e616c76d21dbb0b8076e055a0c5`
+  - public `releases/0.19.2` updater -> same hash
+
+#### Impact
+- Script downloads still work, but the feed serves an incorrect MIME type for a PowerShell artifact.
+- Strict clients, security scanners, or future automation may treat the artifact inconsistently.
+- The public feed is not semantically correct even though the payload bytes are right.
+
+#### Root Cause
+- Not isolated in this task.
+- Likely edge or nginx MIME mapping for `.ps1` is falling through to a JSON default instead of a script/plain-text mapping.
+
+#### Resolution
+- Not fixed in this task.
+- Tracked while verifying the `0.19.2` DB Check promotion so the issue is not lost.
+
+#### Verification
+- `curl -fsSI https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`
+- `curl -fsSI https://feed.baseliner.online/agent/releases/0.19.2/Update-BaselinerAgent.ps1`
+- `curl -fsS https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1 | sed -n '1,8p'`
+
+#### Next Step
+- Inspect the live nginx MIME configuration for `/agent/...` and explicitly map `.ps1` to an appropriate content type.
+
+### BUG-20260408-002
+
+- Status: `in_progress`
+- Severity: `S2`
+- First seen: `2026-04-08 15:48 UTC`
+- Last updated: `2026-04-08 18:18 UTC`
+- Reported by: `operator live rollout verification`
+- Owner: `codex`
+- Area: `agent updater / self-update on Windows service`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`, device `DESKTOP-B0L3E30`
+
+#### Symptoms
+- Agent upgrade commands launch the updater and generate both update and installer transcripts, but the installed agent never advances from `0.18.3`.
+- Live rollout commands `891af817-70e3-469c-9b67-debe2cbcc696` and `2aa031fd-f5d0-470c-bc95-20b91580124d` both ran for about three minutes and failed with `agent_update exit_code=1`.
+- After the deferred-update hotfix was published, the handoff task can be created but remains `Queued` instead of starting the helper process promptly.
+- The failed host still reports:
+  - running `BaselinerAgent` service
+  - installed `C:\Program Files\Baseliner\baseliner-agent.exe`
+  - old binary metadata (`LastWriteUtc: 2026-03-15T21:41:28Z`)
+
+#### Reproduction
+1. Promote release `0.19.2` and queue an `agent_update` rollout to DB Check.
+2. Observe the device downloads the payload and launches `Update-BaselinerAgent.ps1`.
+3. Wait for completion.
+4. Observe the command returns `exit_code=1` and the device remains on `0.18.3`.
+
+#### Evidence
+- Live failed commands:
+  - `891af817-70e3-469c-9b67-debe2cbcc696`
+  - `2aa031fd-f5d0-470c-bc95-20b91580124d`
+- Command events for `2aa031fd-f5d0-470c-bc95-20b91580124d`:
+  - `2026-04-08 15:54:46 UTC` preparing/downloading
+  - `2026-04-08 15:54:47 UTC` launching installer
+  - `2026-04-08 15:57:23 UTC` installer finished with `exit_code=1`
+- Live diagnostic command `2aa7dced-4339-4039-860c-e3da99edc638` confirmed:
+  - installed binary still present at `C:\Program Files\Baseliner\baseliner-agent.exe`
+  - service status `Running`
+  - current binary size `22631265`
+  - recent logs include:
+    - `update-20260408-095448.log` (`61802` bytes)
+    - `installer-20260408-095723.log` (`1924` bytes)
+- Follow-up rollout command `e30939bb-5204-4013-923b-e42113b0f62a` picked up the first deferred-update republish and then stalled after `Launching update installer`, matching operator observation that the scheduled task sat `Queued` instead of launching the helper.
+- Operator follow-up confirmed the helper script was not appearing under `C:\Windows\Temp`, which means the scheduled task was still depending on temp-root staging instead of a stable machine-wide path.
+- Operator follow-up on the generated helper showed a PowerShell parse failure at line 9, `Missing type name after '['.`, caused by embedding the raw JSON installer-argument array directly into the helper source.
+- The update transcript size is large while the installer transcript is tiny, which is consistent with an early installer failure before the payload swap completes.
+- Current Windows service implementation defaults to in-process mode (`agent/src/baseliner_agent/windows_service.py`), and the service image path points at the same `baseliner-agent.exe` that the installer tries to replace.
+
+#### Impact
+- Managed agent upgrades can fail deterministically on service-hosted endpoints.
+- Devices remain stuck on older agent versions even though rollout commands are accepted and start running.
+- Operators cannot rely on rollout success until endpoint self-update no longer depends on overwriting the running service image in-place.
+
+#### Root Cause
+- The updater ran the installer inline from the current agent command process.
+- On service-hosted endpoints, that leaves the old `baseliner-agent.exe` effectively in use while the installer attempts an in-place replacement under `C:\Program Files\Baseliner`.
+- The updater therefore depended on a synchronous self-update flow that is incompatible with the current service-hosted agent process model.
+
+#### Resolution
+- Updated `scripts/agent/Update-BaselinerAgent.ps1` so upgrade-mode runs against an existing `BaselinerAgent` service are deferred through a one-shot SYSTEM scheduled task instead of invoking the installer inline.
+- The updater now:
+  - writes a helper script into the staged update work dir
+  - starts a short-lived scheduled task to run the installer after the updater exits
+  - emits a dedicated deferred transcript path under `C:\ProgramData\Baseliner\logs\deferred-update-<timestamp>.log`
+  - falls back to inline execution only if deferred task scheduling fails
+- Revised the deferred launcher to use `schtasks.exe` directly after the first attempt still left the created task stuck in `Queued` on the live endpoint.
+- Revised payload staging so both `Install-BaselinerAgent.ps1` and `Continue-BaselinerAgentUpdate.ps1` are written under `C:\ProgramData\Baseliner\updates\<timestamp>` rather than `%TEMP%`.
+- Revised helper generation so installer arguments are deserialized from a quoted JSON string variable rather than interpolating the raw JSON array into executable PowerShell source.
+- Added regression coverage in `agent/tests/test_packaging_scripts.py`.
+- Updated `agent/packaging/README.md` to document deferred service-hosted updates.
+
+#### Verification
+- `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_packaging_scripts.py`
+- `pwsh` syntax verification could not run in this Linux workspace because `pwsh` is not installed.
+
+#### Next Step
+- Capture the created task definition and last-run metadata from the endpoint to determine why the deferred handoff remains `Queued`.
+- Adjust the deferred launch strategy to match the previously working `0.18.3` upgrade behavior more closely, then retry on `DESKTOP-B0L3E30`.
+
+### BUG-20260405-001
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-04-05`
+- Last updated: `2026-04-05`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `dynamic device groups / preview matching`
+- Environment: `DB Check`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Dynamic group preview returns zero matches for obvious string rules such as:
+  - `OS Name contains "windows"`
+  - `Hostname contains "<lowercase fragment>"`
+- The same issue affects preview before save, making dynamic groups look broken even when matching devices exist.
+
+#### Reproduction
+1. Open dynamic groups on DB Check.
+2. Build a rule such as `OS Name contains "windows"` or `Hostname contains "desktop"`.
+3. Preview matches.
+4. Observe zero results even when tenant devices clearly include `Windows ...` OS names or uppercase `DESKTOP-...` hostnames.
+
+#### Evidence
+- Dynamic-group preview path in `server/src/baseliner_server/dynamic_groups/services.py` uses compiled SQL when possible.
+- SQL string rules in `server/src/baseliner_server/dynamic_groups/compiler.py` used case-sensitive string operators.
+- Python fallback evaluation in `server/src/baseliner_server/dynamic_groups/evaluator.py` also used case-sensitive substring checks.
+- Added regression coverage in `server/tests/test_dynamic_groups_rule_engine.py` proving:
+  - `contains "windows"` matches `Windows 11 Pro`
+  - `contains "desktop"` matches `DESKTOP-WIN-01`
+
+#### Impact
+- Operators cannot trust dynamic-group preview for common string rules.
+- Dynamic group onboarding is effectively blocked because valid groups appear empty at creation time.
+- Any workflow depending on preview confidence becomes slower and more error-prone.
+
+#### Root Cause
+- String rule evaluation was case-sensitive in both the SQL compiler and the Python evaluator.
+- DB Check device data commonly uses title case (`Windows 11 Pro`) or uppercase hostnames (`DESKTOP-...`), while operators often type lowercase search fragments.
+
+#### Resolution
+- Updated `server/src/baseliner_server/dynamic_groups/compiler.py` to compile string rules with case-folded text comparisons.
+- Updated `server/src/baseliner_server/dynamic_groups/evaluator.py` to evaluate string rules case-insensitively for string fields and string lists.
+- Added regression tests in `server/tests/test_dynamic_groups_rule_engine.py`.
+
+#### Verification
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q /opt/baseliner/server/tests/test_dynamic_groups_rule_engine.py`
+
+#### Next Step
+- Roll the server fix to DB Check and verify live preview on tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`.
+
+### BUG-20260402-010
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-04-02 20:08 UTC`
+- Last updated: `2026-04-02 20:22 UTC`
+- Reported by: `operator review`
+- Owner: `codex`
+- Area: `agent upgrade evidence / command modal`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`, device `DESKTOP-B0L3E30`
+
+#### Symptoms
+- Failed `agent_update` runs could show the correct release metadata and even `-SkipEnroll`, while still hiding the real installer failure reason.
+- The command modal rendered raw JSON and CLIXML blobs instead of a readable upgrade log.
+- Stored `agent_update` completion payloads clipped at `65536` bytes, so noisy download output pushed the real failure tail out of the persisted record.
+
+#### Reproduction
+1. Trigger an agent rollout on DB Check for tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`.
+2. Inspect failed command `bdef7703-136c-4c2d-9c95-1b4fafb15552`.
+3. Confirm the payload and output both include `-SkipEnroll`.
+4. Inspect the stored command output length and tail.
+5. Observe the record ends mid-download chatter at exactly `65536` bytes and does not preserve the final installer failure lines.
+
+#### Evidence
+- Live tenant command row for `bdef7703-136c-4c2d-9c95-1b4fafb15552` shows:
+  - `payload.install_args` include `-SkipEnroll`
+  - serialized `output.install_args` include `-SkipEnroll`
+  - `length(output) = 65536`
+  - `position('Invoking installer' in output) = 0`
+  - `position('Update transcript:' in output) > 0`
+- Agent completion path in `agent/src/baseliner_agent/device_commands.py` built a full JSON envelope and then applied `_truncate_utf8(output)` to the whole serialized body.
+- UI modal in `ui/src/pages/logs/CommandExecutionModal.tsx` only exposed raw `stdout` / `stderr` blocks, leaving CLIXML unreadable without manual parsing.
+
+#### Impact
+- Operators cannot trust the command modal to explain why an agent upgrade failed.
+- Debugging upgrade failures requires endpoint log access even when the server already captured partial evidence.
+- The stored record can misleadingly suggest a contract problem when the real installer failure happened later in the run.
+
+#### Root Cause
+- `agent_update` completion used blunt whole-body truncation instead of preserving structured head/tail evidence.
+- The modal had no upgrade-specific evidence view and did not decode CLIXML into readable lines.
+
+#### Resolution
+- Updated `agent/src/baseliner_agent/device_commands.py` to build `agent_update` completion output with:
+  - preserved transcript paths
+  - bounded `stdout` / `stderr` excerpts that keep both beginning and end
+  - explicit `stderr_tail` / `stdout_tail`
+  - truncation flags instead of silently clipping the full JSON body
+- Updated `ui/src/pages/logs/CommandExecutionModal.tsx` and `ui/src/pages/logs/CommandExecutionModal.module.css` to add a readable `Upgrade run` tab that surfaces:
+  - transcript path
+  - install arguments
+  - failure tail
+  - decoded readable stderr
+  - an explicit truncation warning when the stored payload hit the cap
+- Added regression coverage in:
+  - `agent/tests/test_device_commands.py`
+  - `ui/src/pages/logs/__tests__/CommandExecutionModal.test.tsx`
+
+#### Verification
+- `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_device_commands.py -k preserves_failure_tail`
+- `cd /opt/baseliner/ui && npx vitest run src/pages/logs/__tests__/CommandExecutionModal.test.tsx --reporter=basic`
+
+#### Next Step
+- Roll the fix to DB Check and re-run an agent upgrade so the live modal shows the preserved failure tail on a new command record.
+
+### BUG-20260402-005
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-04-02 16:44 UTC`
+- Last updated: `2026-04-02 16:46 UTC`
+- Reported by: `live DB Check rollout verification`
+- Owner: `codex`
+- Area: `control-plane tenant release / agent rollout worker coverage`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- A clean DB Check release to `baseliner-api:release-fc2ac3f4-20260402164034` and `baseliner-ui:release-fc2ac3f4-20260402164034` completed successfully, but newly generated `agent_update` rollout commands still used the old install-arg contract.
+- Live rollout verification created command `30692d1b-c99d-4623-bb63-9bf904cb537b` with the new updater script hash but without `-SkipEnroll`.
+- Kubernetes showed `api`, `ui`, and `integration-worker` on `fc2ac3f4`, while `agent-rollout-worker` was still on `baseliner-api:release-ade35f7e-20260321043032`.
+
+#### Reproduction
+1. Release DB Check through `scripts/release_instance_images.sh` from clean commit `fc2ac3f4`.
+2. Verify the instance sync reports success and `syncStatus = synced`.
+3. Trigger a new tenant agent rollout.
+4. Inspect the generated device command payload.
+5. Observe the rollout worker-generated `agent_update` command still omits `-SkipEnroll`.
+6. Inspect tenant pods and observe `agent-rollout-worker` did not move to the new API image.
+
+#### Evidence
+- Control-plane sync output:
+  - `updated = 1`
+  - `failed = 0`
+  - updated instance `inst-783131dc`
+- Tenant deployment state before manual correction:
+  - `baseliner-dbcheck1771548489-api` -> `baseliner-api:release-fc2ac3f4-20260402164034`
+  - `baseliner-dbcheck1771548489-ui` -> `baseliner-ui:release-fc2ac3f4-20260402164034`
+  - `baseliner-dbcheck1771548489-integration-worker` -> `baseliner-api:release-fc2ac3f4-20260402164034`
+  - `baseliner-dbcheck1771548489-agent-rollout-worker` pod -> `baseliner-api:release-ade35f7e-20260321043032`
+- Live stale rollout payload:
+  - command `30692d1b-c99d-4623-bb63-9bf904cb537b`
+  - `sha256 = 6386478f6e3c048f04b859497bfbeb62e0a87af5671ccb437301269fd83fa5c1`
+  - `install_args` omitted `-SkipEnroll`
+- Manual correction:
+  - `kubectl set image deploy/baseliner-dbcheck1771548489-agent-rollout-worker agent-rollout-worker=baseliner-api:release-fc2ac3f4-20260402164034`
+- Live post-correction rollout payload:
+  - command `9b6db714-9810-45ff-b5a0-7788632aad4a`
+  - `install_args` now include `-SkipEnroll`
+
+#### Impact
+- Tenant releases can report success while the rollout-worker path remains on stale code.
+- Agent upgrade behavior can lag behind the visible tenant API/UI version and continue generating obsolete command payloads.
+- Operator trust in release completeness is weakened because rollout-worker behavior is not covered by the current sync verification.
+
+#### Root Cause
+- The current control-plane tenant release/sync path does not reliably update or verify `agent-rollout-worker` alongside the main `api`, `ui`, and `integration-worker` deployments.
+- Manual post-sync verification was required to detect the drift.
+
+#### Resolution
+- Not fixed in the release workflow yet.
+- Applied a live manual correction on DB Check so current rollout verification could proceed:
+  - updated `agent-rollout-worker` image to `baseliner-api:release-fc2ac3f4-20260402164034`
+  - verified a fresh rollout command now includes `-SkipEnroll`
+
+#### Verification
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 get deploy ...`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 get rs -l app.kubernetes.io/component=agent-rollout-worker -o wide`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 set image ...`
+- `sudo -n k3s kubectl -n baseliner-dbcheck1771548489 rollout status deploy/baseliner-dbcheck1771548489-agent-rollout-worker --timeout=120s`
+- tenant rollout verification:
+  - stale command `30692d1b-c99d-4623-bb63-9bf904cb537b` without `-SkipEnroll`
+  - corrected command `9b6db714-9810-45ff-b5a0-7788632aad4a` with `-SkipEnroll`
+
+#### Next Step
+- Fix the control-plane release/sync path so `agent-rollout-worker` is updated and verified automatically during tenant releases.
+
 ### BUG-20260330-002
 
 - Status: `fixed_pending_verify`
@@ -4027,6 +4569,596 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260410-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-10 04:20 UTC`
+- Last updated: `2026-04-10 04:55 UTC`
+- Reported by: `operator update-command log review`
+- Owner: `codex`
+- Area: `update commands / winget output normalization`
+- Environment: `DB Check`, device command `3323f813-6965-4037-ad3e-8e999c4562c2`
+
+#### Symptoms
+- Failed update-install commands surfaced raw winget spinner/progress animation in operator-visible `stdout`, `stderr`, and error tails.
+- The command modal rendered repeated `|`, `/`, `-`, and `\` frames in the output panes, which buried the actual timeout or failure text.
+- The same noise leaked into update history summaries and structured command-event error payloads.
+
+#### Reproduction
+1. Open device command `3323f813-6965-4037-ad3e-8e999c4562c2`.
+2. Inspect the update command output and error sections for the failed `update_install` attempt.
+3. Observe repeated spinner-only lines in `stdout_tail`, `stderr_tail`, and the stored error text.
+
+#### Evidence
+- Live Postgres inspection on `2026-04-10` showed command `3323f813-6965-4037-ad3e-8e999c4562c2` in `public.device_commands` with:
+  - `payload.op = "update_install"`
+  - `payload.source = "updates"`
+  - `error` containing repeated spinner frames after `stdout_tail=...`
+- Matching `public.device_command_events` data for the same command also stored the spinner-heavy failure string in `data.error`.
+- The existing winget install/run logging path already strips this noise in `agent/src/baseliner_agent/winget.py`, but the update-command path in `agent/src/baseliner_agent/device_commands.py` did not reuse equivalent cleanup.
+
+#### Impact
+- Operators had to read through terminal animation noise to understand whether an update timed out, failed dependency checks, or actually installed anything.
+- Update history and command evidence were materially harder to triage, especially on timeouts where the useful tail text was pushed down by spinner frames.
+
+#### Root Cause
+- Update scan/install commands used raw `run_ps(...)` output and formatted failure tails directly from unsanitized PowerShell text.
+- The server and UI trusted stored update command payloads as-is, so previously persisted noisy rows remained noisy when rendered.
+
+#### Resolution
+- Added winget-style terminal cleanup to the update command path in `agent/src/baseliner_agent/device_commands.py` before storing aggregate `stdout`, `stderr`, and failure tails.
+- Added server-side sanitization for update-command output/error payloads and structured event data in:
+  - `server/src/baseliner_server/services/updates.py`
+  - `server/src/baseliner_server/api/v1/device.py`
+  - `server/src/baseliner_server/api/v1/admin/devices.py`
+- Added a UI fallback in `ui/src/pages/logs/CommandExecutionModal.tsx` so already-stored noisy update commands render without spinner frames.
+- Added regression coverage in:
+  - `agent/tests/test_device_commands.py`
+  - `server/tests/test_device_commands.py`
+  - `server/tests/test_updates_api.py`
+  - `ui/src/pages/logs/__tests__/CommandExecutionModal.test.tsx`
+
+#### Verification
+- `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_device_commands.py -k update_action_install_timeout`
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_device_commands.py -k sanitizes_update_spinner_output`
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_updates_api.py -k history_classifies_install_reboot_pending_and_failures`
+- `cd ui && npm test -- CommandExecutionModal.test.tsx --run`
+- `python3 -m py_compile agent/src/baseliner_agent/device_commands.py server/src/baseliner_server/services/updates.py server/src/baseliner_server/api/v1/device.py server/src/baseliner_server/api/v1/admin/devices.py`
+
+#### Next Step
+- None for this defect.
+
+### BUG-20260410-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-10 00:00 UTC`
+- Last updated: `2026-04-10 00:00 UTC`
+- Reported by: `operator operations cleanup request`
+- Owner: `codex`
+- Area: `ui / ops operations triage workflow`
+- Environment: `local workspace`, route `/ops/operations`
+
+#### Symptoms
+- `/ops/operations` was noisy and hard to scan because grouped application triage, raw offers, and recurring-workflow concepts all competed on the same page.
+- `Detected update offers` was oversized, dominated the page, and surfaced device ids without readable hostnames.
+- Operators had no in-place path to take a single detected software offer and convert it into durable policy ownership.
+- Onboarding suggestions could point at Software Library, but they could not complete the capture-to-policy flow directly from Operations.
+
+#### Reproduction
+1. Open `/ops/operations`.
+2. Review the grouped application table, onboarding suggestions, and raw offers card.
+3. Observe that raw evidence consumes excessive vertical space, hostnames are missing from update offers, and recurring-workflow guidance is mixed into a live-operations surface.
+4. Try to take a single winget-backed offer and convert it into policy ownership from the page.
+5. Observe no in-place flow to capture the package into Software Library and attach it to a policy.
+
+#### Evidence
+- Operator cleanup notes from `2026-04-10` called out:
+  - missing device names in `Detected update offers`
+  - no single-software update action path
+  - confusion between `Operations` and `Workflows`
+  - oversized raw offers card
+- UI evidence in:
+  - `ui/src/components/admin/OperationsPanel.tsx`
+  - `ui/src/components/admin/WorkflowsPanel.tsx`
+- API contract gap in:
+  - `server/src/baseliner_server/schemas/updates.py`
+  - `server/src/baseliner_server/api/v1/admin/updates.py`
+
+#### Impact
+- Operators had to read raw evidence too early and could not efficiently triage recurring software into a governed policy path.
+- The page encouraged repeated ad hoc handling of software updates rather than durable Software Library plus policy ownership.
+- Device-level evidence was harder to use because raw offers exposed ids instead of hostnames.
+
+#### Root Cause
+- `Operations` had accumulated both live/manual concerns and durable workflow concepts without a sharper information hierarchy.
+- The raw offers API did not return `device_hostname`, so the evidence table could only show opaque device ids.
+- Onboarding guidance stopped at a library handoff and did not complete the policy-first ownership workflow inside Operations.
+
+#### Resolution
+- Reframed `/ops/operations` around live action, application triage, raw evidence, and maintenance, with an explicit handoff to `/ops/workflows` for recurring approvals and schedules.
+- Added `device_hostname` to the admin update-offers contract and resolved it server-side.
+- Updated Operations so grouped applications, onboarding suggestions, and raw winget offers all open the same in-place modal to:
+  - capture a new Software Library item
+  - create a new policy
+  - add the matched library item to an existing policy
+- Compressed raw offers behind a bounded, collapsed-by-default evidence table and made hostname-first device labels the primary presentation.
+
+#### Verification
+- Backend regression coverage:
+  - `server/tests/test_updates_api.py`
+- UI regression coverage:
+  - `ui/src/components/admin/OperationsPanel.test.tsx`
+- Route/docs hygiene updated in:
+  - `docs/reference/integrations-and-automation.md`
+  - `docs/user/day-1-setup.md`
+  - `ui/src/components/ops/OpsHeader.tsx`
+
+### BUG-20260408-003
+
+- Status: `resolved`
+- Severity: `S1`
+- First seen: `2026-04-08 17:51 UTC`
+- Last updated: `2026-04-08 18:14 UTC`
+- Reported by: `operator live verification`
+- Owner: `codex`
+- Area: `DB Check tenant release / k3s node storage pressure`
+- Environment: `prod`, instance `inst-783131dc`, namespace `baseliner-dbcheck1771548489`
+
+#### Symptoms
+- `https://dbcheck1771548489.baseliner.online` returned `502`.
+- DB Check tenant deployments dropped to `0 available` during rollout.
+- Replacement `api`, `ui`, and worker pods were either `Failed` or stuck `Pending`.
+
+#### Reproduction
+1. Roll DB Check to image tag `release-0a325e0d-20260408175411`.
+2. Observe the tenant namespace after the rollout begins.
+3. See new pods evicted for low `ephemeral-storage`, then watch the remaining replacements stay unschedulable or fail image resolution.
+
+#### Evidence
+- Kubernetes pod status for failed DB Check `api`, `ui`, and `integration-worker` pods reported `reason: Evicted` with `The node was low on resource: ephemeral-storage`.
+- Node `baseliner-control` entered `DiskPressure=True` and applied taint `node.kubernetes.io/disk-pressure:NoSchedule`.
+- `docker system df` before cleanup showed:
+  - `Images: 27.77GB`
+  - `Build Cache: 7.232GB`
+- After cleanup and recovery:
+  - `df -h /` showed `22G` available
+  - node condition flipped to `KubeletHasNoDiskPressure`
+  - `curl -skI https://dbcheck1771548489.baseliner.online/` returned `HTTP/2 200`
+  - `curl -sk https://api-dbcheck1771548489.baseliner.online/version` returned `200`
+- Residual mismatch discovered during recovery:
+  - `baseliner-dbcheck1771548489-agent-rollout-worker` was still pinned to `baseliner-api:release-fc2ac3f4-20260402164034`
+  - that image was absent from containerd, leaving the pod in `ErrImagePull` until patched
+
+#### Impact
+- DB Check tenant UI and API were unavailable.
+- Tenant workers could not process background tasks during the outage window.
+- Release provenance became ambiguous because the attempted rollout used a dirty local worktree image tag based on `HEAD` SHA `0a325e0d`.
+
+#### Root Cause
+- The release workflow built tenant images on the control-plane host without enough guardrails around accumulated local Docker cache and historical release tags, exhausting nodefs/imagefs headroom and triggering kubelet eviction plus `DiskPressure`.
+- The tenant namespace also contained an `agent-rollout-worker` deployment pinned to an older local-only image tag that was not re-imported into containerd during recovery.
+- The release script itself does not enforce the documented clean-worktree requirement, so a dirty worktree rollout was able to proceed.
+
+#### Resolution
+- Freed host storage by pruning unused Docker build cache and stale images.
+- Rebuilt tenant `api` and `ui` images from the current worktree that contained Melissa's UI changes.
+- Re-tagged and re-imported:
+  - `baseliner-api:release-0a325e0d-20260408175411`
+  - `baseliner-ui:release-0a325e0d-20260408175411`
+  into k3s containerd.
+- Restarted `k3s` so kubelet recalculated disk pressure and removed the stale `NoSchedule` taint.
+- Patched `baseliner-dbcheck1771548489-agent-rollout-worker` to the current API image tag and waited for rollout completion.
+
+#### Verification
+- `kubernetes`:
+  - node `baseliner-control` reports `DiskPressure=False`
+  - all DB Check deployments report `ready=1/1`, `available=1`
+  - rollout status succeeded for:
+    - `baseliner-dbcheck1771548489-api`
+    - `baseliner-dbcheck1771548489-ui`
+    - `baseliner-dbcheck1771548489-agent-rollout-worker`
+- `http`:
+  - `curl -skI https://dbcheck1771548489.baseliner.online/` -> `HTTP/2 200`
+  - `curl -sk https://api-dbcheck1771548489.baseliner.online/version` -> JSON response
+- Result: `pass`
+
+#### Follow-ups
+- Add an explicit dirty-worktree guard to `scripts/release_instance_images.sh` so tenant releases cannot proceed from uncommitted changes.
+- Define host cleanup/retention for local Docker release tags on the control-plane node to prevent future `DiskPressure` outages.
+
+### BUG-20260402-009
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-02 18:28 UTC`
+- Last updated: `2026-04-02 19:30 UTC`
+- Reported by: `operator live validation`
+- Owner: `codex`
+- Area: `dashboard UI / tenant release packaging`
+- Environment: `DB Check prod instance inst-783131dc`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- The live dashboard on DB Check no longer showed the latest border/aura refinements.
+- The activity dock tooltip regressed from resolved device names plus run date/time back to the older host-only presentation.
+
+#### Reproduction
+1. Open the DB Check dashboard after the recent release.
+2. Compare the live dashboard against the current local dashboard worktree.
+3. Hover the activity dock bars.
+4. Observe the live tooltip lacks the latest device identity and date/time treatment.
+
+#### Evidence
+- Local uncommitted diff in:
+  - `ui/src/pages/DashboardPage.tsx`
+  - `ui/src/pages/DashboardPage.module.css`
+- The local dashboard diff includes:
+  - resolved device-name lookup for dock tooltips
+  - `date` and formatted `time` fields on run rows
+  - refined contour borders and command-dock aura styling
+- Recent DB Check releases were cut from a clean committed tree, so these local-only dashboard changes were omitted.
+
+#### Impact
+- DB Check visually regressed on the primary dashboard surface.
+- Operators lost important run context in the activity dock and had less confidence in what changed in the release.
+
+#### Root Cause
+- The restored dashboard work had not been committed before the clean-tree DB Check release was built.
+- The release itself was clean; the omission came from unreleased local UI changes, not from a bad merge or overwrite.
+
+#### Resolution
+- Packaged the dashboard refinements into a releaseable change set:
+  - `ui/src/pages/DashboardPage.tsx`
+  - `ui/src/pages/DashboardPage.module.css`
+  - `ui/src/pages/DashboardPage.test.tsx`
+  - `ui/e2e/dock-audit.spec.ts`
+- Re-rolled DB Check from clean commit `a89841a4`:
+  - `baseliner-api:release-a89841a4-20260402192053`
+  - `baseliner-ui:release-a89841a4-20260402192053`
+
+#### Verification
+- `cd /opt/baseliner/ui && npx vitest run src/pages/DashboardPage.test.tsx --reporter=basic`
+- `npm --prefix /opt/baseliner/ui run build`
+- `baseliner-dbcheck1771548489-ui` rollout succeeded
+- `baseliner-dbcheck1771548489-api` rollout succeeded
+- Live DB Check now serves:
+  - `index-BLvUhcBe.js`
+  - `DashboardPage-BLAPZOxQ.js` containing `Activity Command Dock`, `Signal Live`, and the `//` timestamp separator
+  - `DashboardPage-Dnx1SWyQ.css` containing the restored border/aura selectors
+- Browser shell artifact captured after rollout:
+  - `/opt/baseliner/.artifacts/ui-audit-live/dashboard-restore-2026-04-02/dashboard-live-shell.png`
+  - `/opt/baseliner/.artifacts/ui-audit-live/dashboard-restore-2026-04-02/dashboard-live-shell.txt`
+- `cd /opt/baseliner/ui && npx playwright test e2e/dock-audit.spec.ts --config playwright.config.ts`
+  - currently times out on the login page without a seeded authenticated session
+  - this is a verification harness gap, not evidence of another dashboard rollback
+
+### BUG-20260402-008
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-02 18:11 UTC`
+- Last updated: `2026-04-02 18:23 UTC`
+- Reported by: `live DB Check rollout verification`
+- Owner: `codex`
+- Area: `tenant feed sync / software library feed apply`
+- Environment: `DB Check tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- `POST /api/v1/admin/feed/sync-now` returns `500 Internal Server Error`.
+- Control-plane instance sync reports warning-only completion because tenant feed refresh fails on every rollout.
+
+#### Reproduction
+1. Call `POST https://api-dbcheck1771548489.baseliner.online/api/v1/admin/feed/sync-now` with the tenant admin key and tenant header.
+2. Observe `500 Internal Server Error`.
+3. Read `GET /api/v1/admin/feed/status`.
+4. Observe `last_error` contains a Postgres check-constraint failure on `software_library_items`.
+
+#### Evidence
+- Live DB Check `GET /api/v1/admin/feed/status` before the fix reported:
+  - `last_applied_revision = draft-20260315-210224`
+  - `last_error = (psycopg.errors.CheckViolation) ... ck_software_library_items_source_required`
+- The failing item in the published stable feed bundle was:
+  - `Mozilla Firefox`
+  - `id = e481cd43-f302-5fa6-9f89-52620d9c421c`
+  - `source_type = "winget"`
+  - `winget_source = null`
+- Published feed confirmation:
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` -> `feed_revision = draft-20260315-210224`
+  - `https://feed.baseliner.online/feed/v1/stable/latest.json` includes the Firefox item with `winget_source: null`
+- Constraint requires `winget_source IS NOT NULL` for `source_type = 'winget'` in:
+  - `server/alembic/versions/f301e0450253_add_software_library_items.py`
+- Feed sync update path previously wrote the field through directly in:
+  - `server/src/baseliner_server/services/feed_sync.py`
+
+#### Impact
+- Every DB Check release carries a warning because tenant feed refresh crashes mid-apply.
+- Feed revisions stop advancing on the tenant even though the published bundle is otherwise reachable and signed.
+
+#### Root Cause
+- Feed sync trusted the published bundle’s `winget_source` field as-is.
+- The current published stable bundle includes at least one `winget` software item with `winget_source = null`.
+- That mismatches the database constraint and causes the sync transaction to abort.
+
+#### Resolution
+- Hardened `server/src/baseliner_server/services/feed_sync.py` to normalize missing/blank `winget_source` to `"winget"` for `source_type = winget`, matching the existing admin software-library write path.
+- Added regression coverage in `server/tests/test_feed_sync.py` for an existing global software item updated from a feed payload with `winget_source = null`.
+- Released DB Check from clean detached worktree commit `5c549b46`:
+  - `baseliner-api:release-5c549b46-20260402181839`
+  - `baseliner-ui:release-5c549b46-20260402181839`
+- Initial post-release verification still hit an old draining API pod and reproduced the stale failure path.
+- After the old pod drained and the new API pod was the only serving replica, tenant feed sync succeeded without further code changes.
+
+#### Verification
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_feed_sync.py`
+- Live DB Check rollout:
+  - `POST https://api-dbcheck1771548489.baseliner.online/api/v1/admin/feed/sync-now` with tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` -> `200`
+  - response: `{"applied":true,"feed_revision":"draft-20260315-210224",...}`
+  - `GET https://api-dbcheck1771548489.baseliner.online/api/v1/admin/feed/status` after sync -> `last_error: null`
+  - `last_applied_at = 2026-04-02T18:23:30.195893Z`
+
+### BUG-20260402-007
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-02 17:00 UTC`
+- Last updated: `2026-04-02 17:12 UTC`
+- Reported by: `operator report`
+- Owner: `codex`
+- Area: `ops workflows UI / automation schedules`
+- Environment: `local repo` (`/opt/baseliner`)
+
+#### Symptoms
+- The routed Ops Workflows surface listed automation schedules but provided no way to update or delete them.
+- Operators had to leave the UI or patch records directly even though backend patch/delete endpoints already existed.
+
+#### Reproduction
+1. Open `/ops/workflows`.
+2. Review the `Recurring automation schedules` table.
+3. Observe that schedules can be created and listed, but there are no controls to edit or delete an existing row.
+
+#### Evidence
+- Frontend route `ui/src/components/admin/WorkflowsPanel.tsx` rendered create/list only.
+- Backend endpoints already existed in `server/src/baseliner_server/api/v1/admin/remediation.py`:
+  - `PATCH /api/v1/admin/automation/schedules/{schedule_id}`
+  - `DELETE /api/v1/admin/automation/schedules/{schedule_id}`
+- The frontend client in `ui/src/lib/adminApi.ts` did not expose matching helpers before the fix.
+
+#### Impact
+- Operators could not correct cadence mistakes, disable a noisy schedule, or remove obsolete schedules from the actual routed UI.
+- Recurring update automation was harder to manage than the underlying API contract allowed.
+
+#### Root Cause
+- The routed workflows page stopped at schedule creation/listing and never implemented the existing patch/delete backend contract.
+
+#### Resolution
+- Added `updateAutomationSchedule(...)` and `deleteAutomationSchedule(...)` to `ui/src/lib/adminApi.ts`.
+- Updated `ui/src/components/admin/WorkflowsPanel.tsx` so operators can:
+  - load an existing schedule into the builder
+  - update supported fields in place (`name`, `interval`, `enabled`, `payload_json`)
+  - delete a schedule with explicit confirmation
+- The workflows form now makes the current backend limit explicit: action and scope remain recreate-only for now.
+- Added component coverage in `ui/src/components/admin/WorkflowsPanel.test.tsx`.
+
+#### Verification
+- `cd /opt/baseliner/ui && npx vitest run src/components/admin/WorkflowsPanel.test.tsx --reporter=basic`
+- `npm --prefix /opt/baseliner/ui run build`
+
+### BUG-20260402-006
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-02 16:58 UTC`
+- Last updated: `2026-04-02 17:12 UTC`
+- Reported by: `operator report`
+- Owner: `codex`
+- Area: `server update queue / automation schedules`
+- Environment: `local repo` (`/opt/baseliner`)
+
+#### Symptoms
+- Offline or slow devices could accumulate duplicate `update_scan` commands instead of preserving a single queued scan.
+- A second scan could be queued even when an earlier `update_scan` was already active, as long as some newer update command existed on the device.
+
+#### Reproduction
+1. Queue an `update_scan` for a device.
+2. Queue a newer `update_install` for the same device while the original scan is still active.
+3. Queue another `update_scan`.
+4. Observe a second scan command gets added instead of deduping to the original active scan.
+
+#### Evidence
+- Shared enqueue path in `server/src/baseliner_server/services/updates.py` only inspected the single newest pending/leased one-off command before deciding whether to dedupe.
+- If the newest active command was `update_install`, the older active `update_scan` was ignored.
+
+#### Impact
+- Offline-device queues could grow with redundant scan commands.
+- Operators would see inflated queued work and repeated scheduled scans for the same device without additional value.
+
+#### Root Cause
+- The dedupe logic was implemented as “compare against the latest active update command” instead of “dedupe against any active command with the same update op.”
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/updates.py` so `enqueue_update_command(...)` scans all active pending/leased update commands for the device and dedupes by matching `op`.
+- Added a regression in `server/tests/test_updates_api.py` covering the hidden-duplicate case where a newer `update_install` previously masked an older active `update_scan`.
+
+#### Verification
+- `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_updates_api.py -k "manual_update_queue_deduplicates_active_command or deduplicates_scan_even_when_newer_install_is_pending or scheduler_update_scan_skips_unsupported_or_duplicate"`
+
+### BUG-20260402-004
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-02 16:33 UTC`
+- Last updated: `2026-04-02 16:36 UTC`
+- Reported by: `operator after RAM exhaustion`
+- Owner: `codex`
+- Area: `control-plane runtime / kubeconfig access`
+- Environment: `baseliner.online control-plane host`, `baseliner-control-plane`, `baseliner-keycloak`
+
+#### Symptoms
+- `https://baseliner.online/api/healthz` returned `502`.
+- `docker ps` showed `baseliner-control-plane` restarting continuously.
+- `baseliner-keycloak` remained healthy and its discovery endpoint still returned `200`.
+
+#### Reproduction
+1. Inspect the live control-plane stack after host churn / RAM exhaustion.
+2. Observe `baseliner-control-plane` in a restart loop while `baseliner-keycloak` remains up.
+3. Check the control-plane logs.
+4. Observe startup preflight failing before Uvicorn fully starts.
+
+#### Evidence
+- `docker ps --format '{{.Names}}\t{{.Status}}'`
+- `curl -sk https://baseliner.online/api/healthz` -> `502`
+- `curl -sk https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` -> `200`
+- `docker logs baseliner-control-plane` showed:
+  - `PermissionError: [Errno 13] Permission denied: '/etc/rancher/k3s/k3s.yaml'`
+- Host kubeconfig at failure time:
+  - `/etc/rancher/k3s/k3s.yaml`
+  - mode `0600`
+  - owner/group `root:10001`
+- Container runtime:
+  - `baseliner-control-plane` runs as `10001:10001`
+
+#### Impact
+- Public control-plane API was unavailable.
+- Tenant release/sync and admin workflows were blocked even though Keycloak and nginx remained up.
+
+#### Root Cause
+- The mounted host kubeconfig lost group-read access.
+- The control-plane container startup preflight rewrites the kubeconfig and requires read access to `/etc/rancher/k3s/k3s.yaml`.
+- With mode `0600`, the non-root container user could not read the bind-mounted file and crashed on startup.
+
+#### Resolution
+- Restored group-read access on the host kubeconfig:
+  - `sudo -n chmod 640 /etc/rancher/k3s/k3s.yaml`
+- Restarted the live control-plane container:
+  - `docker restart baseliner-control-plane`
+
+#### Verification
+- `docker ps` now shows:
+  - `baseliner-control-plane Up`
+  - `baseliner-keycloak Up`
+- `curl -sk https://baseliner.online/api/healthz` -> `200`
+- `curl -sk https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` -> `200`
+- Control-plane logs now end with:
+  - `Application startup complete.`
+  - `Uvicorn running on http://0.0.0.0:8100`
+
+### BUG-20260402-003
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-04-02 16:12 UTC`
+- Last updated: `2026-04-02 16:42 UTC`
+- Reported by: `operator review`
+- Owner: `codex`
+- Area: `tenant UI / device detail update history`
+- Environment: `Device Detail > Updates > Recent update activity`
+
+#### Symptoms
+- Failed update and agent-upgrade rows only exposed `last_progress_message` in the list view.
+- Operators had to open the command modal or dig through logs to see why an install failed.
+- The page did not surface the last few stderr/error lines where the actual failure reason usually lives.
+
+#### Reproduction
+1. Open Device Detail on a device with failed `update_install` or `agent_update` commands.
+2. Go to `Updates`.
+3. Inspect `Recent update activity`.
+4. Observe each row shows the command name, a progress summary, and a status badge, but no failure tail.
+
+#### Evidence
+- Pre-fix UI path:
+  - `ui/src/pages/DeviceDetailPage.tsx` rendered only `last_progress_message` for recent update rows.
+- Detailed evidence already existed deeper in the UI:
+  - `ui/src/pages/logs/CommandExecutionModal.tsx` parses `stdout` / `stderr` from `command.output`.
+
+#### Impact
+- Install failures were materially harder to triage from the main workflow surface.
+- Operators had to leave the update timeline just to discover the error reason.
+
+#### Root Cause
+- The list surface did not reuse any of the structured command-output evidence already available in the modal payload.
+
+#### Resolution
+- Added `extractCommandFailureTail(...)` in `ui/src/pages/DeviceDetailPage.tsx` to pull the last few meaningful lines from structured `stderr`, fallback `error`, or raw output.
+- Updated `Recent update activity` rows to render those lines inline when present.
+- Added the supporting UI treatment in `ui/src/pages/DeviceDetailPage.module.css`.
+- Added regression coverage in `ui/src/pages/DeviceDetailPage.test.ts`.
+- Shipped the UI in DB Check release `baseliner-ui:release-fc2ac3f4-20260402164034`.
+
+#### Verification
+- `cd /tmp/baseliner-release-20260402/ui && npx vitest run src/pages/DeviceDetailPage.test.ts --reporter=basic`
+- `cd /tmp/baseliner-release-20260402/ui && npm run build`
+- DB Check rollout:
+  - `baseliner-ui:release-fc2ac3f4-20260402164034`
+  - instance `inst-783131dc` synced at `2026-04-02T16:42:51Z`
+
+### BUG-20260402-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-02 16:10 UTC`
+- Last updated: `2026-04-02 16:45 UTC`
+- Reported by: `operator during agent upgrade validation`
+- Owner: `codex`
+- Area: `agent updater / tenant rollout payload contract`
+- Environment: `DB Check tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`, agent release `0.19.1`
+
+#### Symptoms
+- Agent upgrade attempts could fail with the updater complaining that `-EnrollToken` or `-BulkTokenID/-BulkSecret` was required.
+- Rollout-generated upgrades were not explicitly telling the updater to stay in upgrade mode.
+- The public `0.19.1` updater script and the active tenant release metadata also had to stay in lockstep for the checksum to validate.
+
+#### Reproduction
+1. Trigger a tenant-managed `agent_update` rollout for active release `0.19.1`.
+2. Inspect the leased command payload and the updater script behavior.
+3. Observe the old contract omitted explicit upgrade-mode intent, leaving the updater to infer enrollment behavior from local token state.
+
+#### Evidence
+- Updated script hash after republish:
+  - `6386478f6e3c048f04b859497bfbeb62e0a87af5671ccb437301269fd83fa5c1`
+- Active tenant release after metadata patch:
+  - release `96c3269d-a091-488b-80ee-b9033c6a3580`
+  - `sha256 = 6386478f6e3c048f04b859497bfbeb62e0a87af5671ccb437301269fd83fa5c1`
+  - `size_bytes = 11504`
+- Clean-tree code verification:
+  - `scripts/agent/Update-BaselinerAgent.ps1` now accepts `-SkipEnroll`
+  - `server/src/baseliner_server/services/agent_rollouts.py` now emits `-SkipEnroll`
+- Live post-fix rollout command:
+  - `9b6db714-9810-45ff-b5a0-7788632aad4a`
+  - `install_args` include `-SkipEnroll`
+
+#### Impact
+- Endpoint upgrades could fall into bootstrap-enrollment behavior during what should be a retained-enrollment upgrade.
+- Operators could see agent update failures that were unrelated to the payload bytes themselves.
+
+#### Root Cause
+- The updater contract relied on local token inference instead of explicit upgrade-mode intent.
+- Tenant rollout payload generation did not pass `-SkipEnroll`.
+- The feed/tenant release metadata needed to be refreshed to the exact updater script bytes being served publicly.
+
+#### Resolution
+- Updated `scripts/agent/Update-BaselinerAgent.ps1` to accept explicit `-SkipEnroll` and reject the invalid `-SkipEnroll + -ReEnroll` combination.
+- Updated `server/src/baseliner_server/services/agent_rollouts.py` to emit `-SkipEnroll` for rollout-generated `agent_update` commands.
+- Added regression coverage in:
+  - `agent/tests/test_packaging_scripts.py`
+  - `server/tests/test_agent_release_rollouts_api.py`
+- Published the fixed `0.19.1` updater script to:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`
+  - `https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1`
+- Patched the active DB Check tenant release metadata to the new script hash and size.
+- Rolled DB Check to clean commit `fc2ac3f4`.
+
+#### Verification
+- `cd /tmp/baseliner-release-20260402 && PYTHONPATH=/tmp/baseliner-release-20260402/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_packaging_scripts.py`
+- `cd /tmp/baseliner-release-20260402 && ENV=test PYTHONPATH=/tmp/baseliner-release-20260402/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_agent_release_rollouts_api.py -k rollout_batch_creates_agent_update_command_history`
+- Feed verification:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1` -> hash `6386478f6e3c048f04b859497bfbeb62e0a87af5671ccb437301269fd83fa5c1`
+  - `https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1` -> same hash
+- Tenant release verification:
+  - `GET /api/v1/admin/agent-releases` shows `0.19.1` active with the new hash and size
+- Live rollout verification after worker correction:
+  - command `9b6db714-9810-45ff-b5a0-7788632aad4a` includes `-SkipEnroll`
+
 ### BUG-20260331-005
 
 - Status: `resolved`
@@ -4269,7 +5401,7 @@ Move completed entries here without deleting context.
 - Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-31 17:46 UTC`
-- Last updated: `2026-03-31 17:48 UTC`
+- Last updated: `2026-04-02 15:15 UTC`
 - Reported by: `operator during agent feed publish`
 - Owner: `codex`
 - Area: `agent feed / nginx static serving / release publish script`
@@ -4280,6 +5412,10 @@ Move completed entries here without deleting context.
 - Public requests still returned `404` for:
   - `https://feed.baseliner.online/agent/latest/manifest.txt`
   - `https://feed.baseliner.online/agent/releases/0.19.1/manifest.txt`
+- On `2026-04-02`, a republish intended to refresh the fixed updater script initially regressed to `404` again for:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`
+  - `https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1`
+- The public feed was also still serving the older updater hash instead of the fixed script from current source.
 
 #### Reproduction
 1. Stage a payload in `tmp/intune-src` whose directories are private (`0700`).
@@ -4298,6 +5434,16 @@ Move completed entries here without deleting context.
 - Live probe after fix:
   - `curl -skI https://feed.baseliner.online/agent/latest/manifest.txt` -> `200`
   - `curl -skI https://feed.baseliner.online/agent/releases/0.19.1/manifest.txt` -> `200`
+- `2026-04-02` source-to-feed comparison showed:
+  - public `latest` and `releases/0.19.1` `Update-BaselinerAgent.ps1` -> `338a7148209f1f66e5b4a9beb2e01e31295c3cbaf47070094d55cf83c7862aaa`
+  - current fixed updater script -> `1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
+- Permission check after republish showed the published roots had regressed to private modes again:
+  - `/opt/baseliner/feed-data/agent/latest` -> `drwx------`
+  - `/opt/baseliner/feed-data/agent/releases/0.19.1` -> `drwx------`
+- Public probe after the April 2 refresh and permission normalization:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1` -> `200`
+  - `https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1` -> `200`
+  - both URLs hash to `1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
 
 #### Impact
 - Fresh agent releases can appear published locally but remain unreachable publicly.
@@ -4309,6 +5455,8 @@ Move completed entries here without deleting context.
 
 #### Resolution
 - Normalized live directory and file permissions for the already-published `0.19.1` feed tree.
+- Republished `latest` and `releases/0.19.1` from the current fixed `Update-BaselinerAgent.ps1`.
+- Updated the local source copy of `scripts/agent/Update-BaselinerAgent.ps1` to match the fixed script now served from the feed.
 - Updated `scripts/agent/prepare-agent-release.sh` to normalize published trees after copy:
   - directories -> `0755`
   - files -> `0644`
@@ -4318,11 +5466,86 @@ Move completed entries here without deleting context.
 - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_prepare_agent_release_script.py`
 - `curl -skI https://feed.baseliner.online/agent/latest/manifest.txt`
 - `curl -skI https://feed.baseliner.online/agent/releases/0.19.1/manifest.txt`
+- `curl -fsSL https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1 | sha256sum`
+- `curl -fsSL https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1 | sha256sum`
 - Durable status snapshot: `docs/status/agent-feed-0.19.1-publish-2026-03-31.md`
 
 ### BUG-20260327-011
 
 - Status: `resolved`
+
+### BUG-20260402-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-04-02 15:13 UTC`
+- Last updated: `2026-04-02 15:22 UTC`
+- Reported by: `operator during DB Check agent update`
+- Owner: `codex`
+- Area: `agent release metadata / tenant release catalog / managed rollout`
+- Environment: `DB Check tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`, active release `0.19.1`
+
+#### Symptoms
+- Agent update attempts failed with:
+  - `error: "agent_update payload sha256 mismatch after download"`
+- The public feed was already serving the fixed `0.19.1` updater script, but new rollout-generated `agent_update` commands still failed immediately.
+
+#### Reproduction
+1. Refresh the public `0.19.1` feed script without updating the active tenant agent release record.
+2. Trigger an agent rollout for release `0.19.1` on tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`.
+3. Inspect the generated `agent_update` command payload on the device.
+4. Observe the command carries the older `sha256` value even though the download URL now serves different bytes.
+5. Run the update and observe `agent_update payload sha256 mismatch after download`.
+
+#### Evidence
+- Live feed hash:
+  - `https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1` -> `1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
+- Tenant agent release row before fix:
+  - release `96c3269d-a091-488b-80ee-b9033c6a3580`
+  - `sha256 = 338a7148209f1f66e5b4a9beb2e01e31295c3cbaf47070094d55cf83c7862aaa`
+  - `size_bytes = 11001`
+- Direct DB verification after fix:
+  - `agent_releases.sha256 = 1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
+  - `agent_releases.size_bytes = 11125`
+- Live device command evidence before rerun:
+  - command `9f8adecb-06b0-4fc0-b1d5-799832dbc10b`
+  - command `d9788636-d867-483c-afb2-3921fe15c620`
+  - command `2012739e-7420-436f-8553-85b0801ed4a4`
+  - each carried `payload.sha256 = 338a7148209f1f66e5b4a9beb2e01e31295c3cbaf47070094d55cf83c7862aaa`
+
+#### Impact
+- Any rollout-generated `agent_update` command created after the feed refresh but before the tenant release metadata refresh would fail deterministically.
+- Operators could see a healthy public feed and still hit update failure because the tenant catalog remained stale.
+
+#### Root Cause
+- The public feed and the tenant-scoped active release record drifted apart.
+- The feed was refreshed to serve the fixed `0.19.1` updater script, but the active tenant release row still stored the previous hash and size.
+- `agent_update` commands are generated from the tenant release row, not from the live feed, so they continued embedding the old checksum.
+
+#### Resolution
+- Patched the active tenant release row `96c3269d-a091-488b-80ee-b9033c6a3580` in DB Check to:
+  - `sha256 = 1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
+  - `size_bytes = 11125`
+- Confirmed the live feed and the active tenant release metadata now agree.
+- Determined that the already-failed `agent_update` commands were built with the old checksum and must be rerun to generate fresh command payloads.
+- Triggered a fresh rollout:
+  - rollout `4b5d8d20-cecf-4b49-97f5-87fa35a5c141`
+  - target device `1a043866-3c79-4bd7-9a80-641ee4e52a0b`
+  - leased command `2ec7a369-7677-4b5e-9948-a80ddd1783fa`
+- Verified the new command payload now carries `sha256 = 1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
+
+#### Verification
+- `curl -fsSL https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1 | sha256sum`
+- `PATCH /api/v1/admin/agent-releases/96c3269d-a091-488b-80ee-b9033c6a3580` with tenant header
+- read-only SQL check:
+  - `select id, tenant_id, version, channel, sha256, size_bytes, active, updated_at from agent_releases ...`
+- live command inspection:
+  - `GET /api/v1/admin/tenants/b1002faf-9dae-4f94-a233-e9d51224d0aa/devices/1a043866-3c79-4bd7-9a80-641ee4e52a0b/commands?limit=20&offset=0`
+- live rerun verification:
+  - `POST /api/v1/admin/agent-rollouts` -> rollout `4b5d8d20-cecf-4b49-97f5-87fa35a5c141`
+  - `GET /api/v1/admin/agent-rollouts/4b5d8d20-cecf-4b49-97f5-87fa35a5c141`
+  - new command `2ec7a369-7677-4b5e-9948-a80ddd1783fa` shows the corrected hash and is executing
+- Durable status snapshot: `docs/status/agent-release-sha-mismatch-2026-04-02.md`
 - Severity: `S2`
 - First seen: `2026-03-27 21:24 UTC`
 - Last updated: `2026-03-27 21:59 UTC`

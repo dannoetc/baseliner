@@ -107,6 +107,7 @@ def build_agent_update_command_payload(
     install_args = [
         "-ServerUrl",
         server_url,
+        "-SkipEnroll",
         "-PayloadBaseUrl",
         payload_base_url,
         "-ManifestUrl",

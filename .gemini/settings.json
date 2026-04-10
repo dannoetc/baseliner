@@ -1,7 +1,5 @@
 {
-  "experimental": {
-    "plan": true
-  },
+  "experimental": {},
   "mcpServers": {
     "github": {
       "command": "/home/flyinghat/.codex/bin/github-mcp.sh"
@@ -15,5 +13,13 @@
     "logs": {
       "command": "/home/flyinghat/.codex/bin/logs-mcp.sh"
     }
+  },
+  "general": {
+    "plan": {
+      "enabled": true
+    }
+  },
+  "agents": {
+    "overrides": {}
   }
 }

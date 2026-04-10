@@ -67,7 +67,18 @@ def test_update_script_supports_local_payload_hashes_and_transcript() -> None:
     assert "Update transcript" in text
     assert "BulkTokenId" in text
     assert "device_token.dpapi" in text
+    assert "[switch]$SkipEnroll" in text
+    assert "-SkipEnroll and -ReEnroll cannot be used together." in text
     assert "bootstrap enrollment mode" in text
+    assert "Scheduling deferred service update to avoid self-update file locking." in text
+    assert "Start-DeferredServiceUpdateTask" in text
+    assert "schtasks.exe" in text
+    assert "deferred-update-" in text
+    assert 'Join-Path $programData "Baseliner\\updates"' in text
+    assert 'Join-Path $WorkDir "Continue-BaselinerAgentUpdate.ps1"' in text
+    assert '$installerArgsJsonLiteral = Quote-PowerShellSingleQuoted -Value $installerArgsJson' in text
+    assert '`$installerArgsJson = $installerArgsJsonLiteral' in text
+    assert "foreach (`$value in @((`$installerArgsJson | ConvertFrom-Json)))" in text
 
 
 def test_prepare_release_script_generates_hash_manifest() -> None:
@@ -75,7 +86,8 @@ def test_prepare_release_script_generates_hash_manifest() -> None:
 
     assert 'hash_manifest_path="${payload_dir}/manifest.sha256"' in text
     assert 'sha256sum "${rel}"' in text
-    assert 'cp -f "${repair_path}" "${publish_dir}/Repair-BaselinerAgent.ps1"' in text
+    assert 'cp -f "${repair_path}" "${versioned_dir}/Repair-BaselinerAgent.ps1"' in text
+    assert 'cp -f "${repair_path}" "${latest_stage_dir}/Repair-BaselinerAgent.ps1"' in text
 
 
 def test_update_smoke_script_exercises_updater() -> None:

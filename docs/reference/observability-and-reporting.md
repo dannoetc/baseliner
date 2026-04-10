@@ -43,6 +43,8 @@ Use Compliance when you need to answer control-level questions rather than per-r
 - Control posture by framework and control identifier.
 - Exception-aware audit snapshots.
 - Control drilldown for evidence status and mapped resources.
+- Current-state engine reference:
+  - `docs/reference/compliance-engine-spec.md`
 
 ### Compliance dialogs
 

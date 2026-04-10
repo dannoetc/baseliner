@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { MantineProvider } from '@mantine/core'
@@ -51,6 +53,15 @@ function renderPage() {
 }
 
 describe('DashboardPage', () => {
+  test('keeps the stylized gradient rim for dashboard cards', () => {
+    const stylesheet = readFileSync(resolve(process.cwd(), 'src/pages/DashboardPage.module.css'), 'utf8')
+
+    expect(stylesheet).toContain('.glassCard::before')
+    expect(stylesheet).toContain('linear-gradient(135deg')
+    expect(stylesheet).toContain('-webkit-mask-composite: xor')
+    expect(stylesheet).toContain('mask-composite: exclude')
+  })
+
   test('uses one Incident Center CTA and a graph-led pulse summary', async () => {
     apiMocks.fetchDevicesWithFallback.mockResolvedValue({
       items: [
@@ -118,11 +129,11 @@ describe('DashboardPage', () => {
 
     renderPage()
 
-    expect(await screen.findByText('Triage Cockpit')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^Open incident center$/i })).toBeInTheDocument()
+    expect(await screen.findByText('Triage Stream')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Console$/i })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Incidents$/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /Open in Incident Center/i })).not.toBeInTheDocument()
-    expect(screen.getByText('Pulse pattern')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^Review$/i })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Open incident center/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Operational Pulse')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Command runner stalled/i })).toBeInTheDocument()
   })
 })

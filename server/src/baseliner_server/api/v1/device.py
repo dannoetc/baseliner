@@ -64,7 +64,13 @@ from baseliner_server.services.script_library import (
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
-from baseliner_server.services.updates import sync_update_offers_from_command
+from baseliner_server.services.updates import (
+    clean_update_terminal_output,
+    is_update_command,
+    sanitize_update_command_data,
+    sanitize_update_command_json_text,
+    sync_update_offers_from_command,
+)
 from baseliner_server.services.webhooks import enqueue_run_events
 
 router = APIRouter(tags=["device"])
@@ -976,6 +982,21 @@ def complete_command(
 
     out = _truncate_utf8(payload.output, max_bytes=MAX_COMMAND_OUTPUT_BYTES)
     err = _truncate_utf8(payload.error, max_bytes=MAX_COMMAND_OUTPUT_BYTES)
+    existing = db.get(DeviceCommand, command_id)
+    if (
+        existing
+        and existing.tenant_id == device.tenant_id
+        and existing.device_id == device.id
+        and is_update_command(existing)
+    ):
+        out = _truncate_utf8(
+            sanitize_update_command_json_text(out),
+            max_bytes=MAX_COMMAND_OUTPUT_BYTES,
+        )
+        err = _truncate_utf8(
+            clean_update_terminal_output(err) or None,
+            max_bytes=MAX_COMMAND_OUTPUT_BYTES,
+        )
     now = _as_utc_naive(utcnow())
 
     stmt = (
@@ -1078,7 +1099,13 @@ def post_command_progress(
 
     progress_ts = _as_utc_naive(payload.ts) if payload.ts else utcnow()
     row.last_progress_at = progress_ts
-    row.last_progress_message = payload.message[:2000]
+    event_message = payload.message
+    event_data = payload.data or {}
+    if is_update_command(row):
+        event_message = clean_update_terminal_output(event_message) or payload.message
+        event_data = sanitize_update_command_data(event_data)
+
+    row.last_progress_message = event_message[:2000]
     if row.started_at is None and row.status == DeviceCommandStatus.leased:
         row.started_at = progress_ts
     db.add(row)
@@ -1090,8 +1117,8 @@ def post_command_progress(
         device_id=row.device_id,
         phase=payload.phase,
         level=payload.level,
-        message=payload.message,
-        data=payload.data or {},
+        message=event_message,
+        data=event_data,
         created_at=progress_ts,
     )
     db.commit()

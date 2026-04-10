@@ -8,6 +8,7 @@ import {
   AppShell,
   Avatar,
   Box,
+  Button,
   Divider,
   Group,
   Indicator,
@@ -20,6 +21,7 @@ import {
   UnstyledButton,
   rem,
   Tooltip,
+  Drawer,
 } from '@mantine/core'
 import { useDisclosure, useMediaQuery, useLocalStorage } from '@mantine/hooks'
 import {
@@ -43,6 +45,7 @@ import { api, type ApiError, type OperatorNotification, type TenantSummary } fro
 import { clearSession, loadSession, saveSession } from '../lib/auth'
 import { prefetchUiRoute } from '../routes/lazyPages'
 import SkipLink from '../components/layout/SkipLink'
+import classes from './Shell.module.css'
 
 const HEADER_H = 64
 
@@ -200,10 +203,18 @@ function scoreSearchResult(result: SearchResult, query: string) {
 }
 
 function notificationColor(level: 'info' | 'success' | 'warning' | 'error'): string {
-  if (level === 'success') return 'green'
-  if (level === 'warning') return 'yellow'
-  if (level === 'error') return 'red'
-  return 'blue'
+  if (level === 'success') return 'olive.7'
+  if (level === 'warning') return 'orange.8'
+  if (level === 'error') return 'red.8'
+  return 'dark.4'
+}
+
+const resolveActor = (actor?: string | null) => {
+  if (!actor) return null
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(actor) || actor.length > 20) {
+    return '[SYSTEM]'
+  }
+  return actor
 }
 
 export default function Shell() {
@@ -219,6 +230,8 @@ export default function Shell() {
   const [searchError, setSearchError] = useState('')
   const [appNotifications, setAppNotifications] = useState<OperatorNotification[]>([])
   const [creatingTenant, setCreatingTenant] = useState(false)
+  const [manualOpened, { open: openManual, close: closeManual }] = useDisclosure(false)
+  
   const reqIdRef = useRef(0)
   const navBg = makeNavBackground(-HEADER_H)
   const NAV_W = 252
@@ -231,6 +244,11 @@ export default function Shell() {
   const [navCompact, setNavCompact] = useLocalStorage({
     key: 'baseliner.navCompact',
     defaultValue: false,
+  })
+
+  const [readNotificationIds, setReadIds] = useLocalStorage<string[]>({
+    key: 'baseliner.notifications.readIds',
+    defaultValue: [],
   })
 
   const toggleNavCompact = () => setNavCompact((v) => !v)
@@ -256,7 +274,6 @@ export default function Shell() {
         const data = await api.listTenants()
         let items: TenantSummary[] = []
         if ('items' in data || 'tenants' in data) {
-          // TypeScript now knows data has items/tenants
           items = normalizeTenants(data?.items ?? data?.tenants ?? [])
         } else if ('memberships' in data && Array.isArray(data.memberships)) {
           items = normalizeTenants(
@@ -328,7 +345,10 @@ export default function Shell() {
     () => navItems.filter((item) => !item.adminOnly || hasOpsAccess),
     [hasOpsAccess]
   )
-  const unreadNotifications = useMemo(() => appNotifications.length, [appNotifications])
+
+  const unreadNotifications = useMemo(() => {
+    return appNotifications.filter(n => !readNotificationIds.includes(n.notification_id)).length
+  }, [appNotifications, readNotificationIds])
 
   const selectedTenantId = isOidc
     ? whoami?.user?.selected_tenant_id || whoami?.admin?.effective_tenant_id || session?.tenantId
@@ -365,8 +385,6 @@ export default function Shell() {
 
   useEffect(() => {
     const trimmed = searchQuery.trim()
-
-    // If empty, close dropdown + stop loading
     if (!trimmed) {
       setSearchResults([])
       setSearchError('')
@@ -380,21 +398,17 @@ export default function Shell() {
 
     const timeout = window.setTimeout(async () => {
       const results: SearchResult[] = []
-
       try {
         const data = await api.searchAdmin(trimmed)
         results.push(...normalizeSearchResults(data))
       } catch (err) {
         const apiErr = err as ApiError
-
-        // Fallback when search endpoint isn't implemented yet
         if (apiErr?.status === 404) {
           try {
             const [devicesResult, policiesResult] = await Promise.allSettled([
               api.listDevices({ limit: 200 }),
               api.listPolicies({ limit: 200 }),
             ])
-
             if (devicesResult.status === 'fulfilled') {
               const devices = devicesResult.value?.items || []
               devices
@@ -413,7 +427,6 @@ export default function Shell() {
                   })
                 })
             }
-
             if (policiesResult.status === 'fulfilled') {
               const policies = policiesResult.value?.items || []
               policies
@@ -446,33 +459,26 @@ export default function Shell() {
         }
       }
 
-      // Dedupe + rank
       const qLower = trimmed.toLowerCase()
       const unique = new Map<string, SearchResult>()
-
       for (const r of results) {
         if (r.label.toLowerCase().includes(qLower)) {
           unique.set(`${r.kind}-${r.id}`, r)
         }
       }
-
       const sorted = Array.from(unique.values()).sort((a, b) => {
         const scoreDiff = scoreSearchResult(a, qLower) - scoreSearchResult(b, qLower)
         if (scoreDiff !== 0) return scoreDiff
         return a.label.toLowerCase().localeCompare(b.label.toLowerCase())
       })
-
-      // Only update UI if this is still the latest request
       if (reqIdRef.current === myReqId) {
         setSearchResults(sorted.slice(0, 12))
         setSearchLoading(false)
       }
     }, 300)
-
-    return () => {
-      clearTimeout(timeout)
-    }
+    return () => { clearTimeout(timeout) }
   }, [searchQuery])
+
   const handleTenantSelect = async (tenantId: string) => {
     const activeSession = loadSession()
     if (!activeSession) return
@@ -493,7 +499,6 @@ export default function Shell() {
     const name = window.prompt('New tenant name')
     const tenantName = String(name || '').trim()
     if (!tenantName) return
-
     setCreatingTenant(true)
     try {
       await api.createTenant(tenantName)
@@ -527,6 +532,17 @@ export default function Shell() {
   const handleSignOut = () => {
     clearSession()
     navigate('/login')
+  }
+
+  const markAsRead = (id: string) => {
+    if (!readNotificationIds.includes(id)) {
+      setReadIds([...readNotificationIds, id])
+    }
+  }
+
+  const acknowledgeAll = () => {
+    const allIds = appNotifications.map(n => n.notification_id)
+    setReadIds(Array.from(new Set([...readNotificationIds, ...allIds])))
   }
 
   const searchDropdownVisible =
@@ -603,15 +619,19 @@ export default function Shell() {
   )
 
   const notificationBell = (
-    <Menu position="bottom-end" shadow="md" width={340}>
+    <Menu position="bottom-end" shadow="md" width={400}>
       <Menu.Target>
         <Indicator
           inline
-          size={16}
+          size={18}
           offset={4}
           disabled={unreadNotifications === 0}
-          label={unreadNotifications > 9 ? '9+' : unreadNotifications}
-          color="red"
+          label={
+            <Text fw={900} fz={9} style={{ fontFamily: 'IBM Plex Mono' }}>
+              {unreadNotifications > 9 ? '9+' : unreadNotifications}
+            </Text>
+          }
+          color="red.8"
         >
           <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
             <IconBell size={23} />
@@ -621,45 +641,52 @@ export default function Shell() {
         <Menu.Dropdown>
         <Group justify="space-between" px="xs" pb={4}>
           <Text fw={700} size="sm">Notifications</Text>
+          <UnstyledButton onClick={acknowledgeAll}>
+            <Text fz={9} fw={800} c="gray.8" tt="uppercase" style={{ cursor: 'pointer' }}>
+              [ Acknowledge All ]
+            </Text>
+          </UnstyledButton>
         </Group>
         <Menu.Divider />
-        <ScrollArea type="auto" h={260}>
+        <ScrollArea type="auto" h={320} className={classes.notificationScrollArea}>
           <Stack gap={6} p="xs">
             {appNotifications.length === 0 ? (
-              <Text c="dimmed" size="sm">No notifications yet.</Text>
+              <Text c="dimmed" size="sm" ta="center" py="xl">No notifications yet.</Text>
             ) : (
-              appNotifications.slice(0, 25).map((item) => (
-                <Paper
-                  key={item.notification_id}
-                  withBorder
-                  p="xs"
-                  onClick={() => {
-                    if (item.route) navigate(item.route)
-                  }}
-                  style={{
-                    background: 'rgba(125, 148, 95, 0.08)',
-                    textDecoration: 'none',
-                    color: 'inherit',
-                    cursor: item.route ? 'pointer' : 'default',
-                  }}
-                >
-                  <Group justify="space-between" align="flex-start" wrap="nowrap">
-                    <Text fw={600} size="sm">{item.title}</Text>
-                    <Text size="xs" c="dimmed">{new Date(item.created_at).toLocaleTimeString()}</Text>
-                  </Group>
-                  <Text size="xs" mt={2}>{item.message}</Text>
-                  <Group mt={6}>
-                    <Text size="xs" c={notificationColor(item.level)} fw={700} tt="uppercase">
-                      {item.level}
-                    </Text>
-                    {item.actor ? (
-                      <Text size="xs" c="dimmed">
-                        {item.actor}
+              appNotifications.slice(0, 25).map((item) => {
+                const isRead = readNotificationIds.includes(item.notification_id)
+                return (
+                  <Box
+                    key={item.notification_id}
+                    onClick={() => {
+                      markAsRead(item.notification_id)
+                      if (item.route) navigate(item.route)
+                    }}
+                    className={`${classes.notificationItem} ${isRead ? classes.notificationRead : classes.notificationUnread} ${!isRead ? classes.auraBox : ''}`}
+                    style={{ cursor: item.route ? 'pointer' : 'default' }}
+                  >
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Text fw={700} size="sm">{item.title}</Text>
+                      <Text size="xs" c="dimmed" className={classes.mono}>
+                        {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
                       </Text>
-                    ) : null}
-                  </Group>
-                </Paper>
-              ))
+                    </Group>
+                    <Text size="xs" mt={2} c={isRead ? 'dimmed' : 'gray.8'}>
+                      {item.message.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/ig, '[ID]')}
+                    </Text>
+                    <Group mt={6} justify="space-between">
+                      <Text size="xs" c={notificationColor(item.level)} fw={800} tt="uppercase" style={{ fontSize: rem(9) }}>
+                        [{item.level}]
+                      </Text>
+                      {item.actor && (
+                        <Text fz={8} c="gray.8" tt="uppercase" fw={700}>
+                          {resolveActor(item.actor)}
+                        </Text>
+                      )}
+                    </Group>
+                  </Box>
+                )
+              })
             )}
           </Stack>
         </ScrollArea>
@@ -806,7 +833,7 @@ export default function Shell() {
           {isMobile ? (
             <Stack gap={8} style={{ width: '100%' }}>
               <Group justify="flex-end" wrap="nowrap" gap="sm">
-                <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
+                <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help" onClick={openManual}>
                   <IconHelpCircle size={22} />
                 </ActionIcon>
 
@@ -845,7 +872,7 @@ export default function Shell() {
               <Box style={{ width: 'clamp(280px, 34vw, 520px)' }}>{searchInput}</Box>
 
               {notificationBell}
-              <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
+              <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help" onClick={openManual}>
                 <IconHelpCircle size={23} />
               </ActionIcon>
 
@@ -886,6 +913,86 @@ export default function Shell() {
           <Outlet />
         </Box>
       </AppShell.Main>
+
+      {/* FIELD OPERATIONS MANUAL DRAWER */}
+      <Drawer
+        opened={manualOpened}
+        onClose={closeManual}
+        position="right"
+        size="md"
+        title="[ FIELD_OPERATIONS_MANUAL ]"
+        className={classes.consoleDrawer}
+        styles={{
+          content: { background: 'rgba(15, 20, 18, 0.98)', color: 'var(--mantine-color-gray-3)' },
+          header: { background: 'transparent', color: 'var(--mantine-color-olive-5)', borderBottom: '1.5px solid rgba(108, 139, 61, 0.3)', padding: '20px 24px' },
+          title: { fontFamily: 'IBM Plex Mono', fontWeight: 800, letterSpacing: '1.5px', fontSize: rem(16) },
+          close: { color: 'var(--mantine-color-olive-5)', transform: 'scale(1.2)' },
+          body: { padding: 0 }
+        }}
+      >
+        <ScrollArea h="calc(100vh - 80px)" offsetScrollbars className={classes.consoleScrollArea}>
+          <Stack p="xl" gap="xl">
+            <Box className={classes.consoleSection}>
+              <Text className={classes.consoleLabel}>// DIAGNOSTIC_LEGEND</Text>
+              <Stack gap="sm">
+                <Box className={classes.consoleEntry}>
+                  <Text className={classes.consoleKey}>OLIVE_SIGNAL</Text>
+                  <Text className={classes.consoleValue} c="olive.6" style={{ color: 'var(--mantine-color-olive-6)' }}>[ NOMINAL ]</Text>
+                </Box>
+                <Box className={classes.consoleEntry}>
+                  <Text className={classes.consoleKey}>AMBER_SIGNAL</Text>
+                  <Text className={classes.consoleValue} c="orange.5" style={{ color: 'var(--mantine-color-orange-5)' }}>[ ATTENTION ]</Text>
+                </Box>
+                <Box className={classes.consoleEntry}>
+                  <Text className={classes.consoleKey}>WAR_ROOM_RED</Text>
+                  <Text className={classes.consoleValue} c="red.8" style={{ color: 'var(--mantine-color-red-8)' }}>[ CRITICAL ]</Text>
+                </Box>
+                <Text fz={11} c="gray.6" mt={12} style={{ lineHeight: 1.6, fontFamily: 'IBM Plex Mono' }}>
+                  Jagged trace lines indicate high-frequency run density. Red interference blocks indicate telemetry failures.
+                </Text>
+              </Stack>
+            </Box>
+
+            <Box className={classes.consoleSection}>
+              <Text className={classes.consoleLabel}>// SYSTEM_CALIBRATION</Text>
+              <Stack gap={10}>
+                <Box className={classes.consoleEntry}>
+                  <Text className={classes.consoleKey}>INSTANCE_ID</Text>
+                  <Text className={classes.consoleValue}>783131DC</Text>
+                </Box>
+                <Box className={classes.consoleEntry}>
+                  <Text className={classes.consoleKey}>TELEMETRY_REFRESH</Text>
+                  <Text className={classes.consoleValue}>20s_CYCLE</Text>
+                </Box>
+                <Box className={classes.consoleEntry}>
+                  <Text className={classes.consoleKey}>VERSION_DEPL</Text>
+                  <Text className={classes.consoleValue}>v1.0.4-STABLE</Text>
+                </Box>
+              </Stack>
+            </Box>
+
+            <Box className={classes.consoleSection} style={{ borderBottom: 'none' }}>
+              <Text className={classes.consoleLabel}>// ACCESS_COMMANDS</Text>
+              <Stack gap="md">
+                <Button 
+                  fullWidth 
+                  variant="outline" 
+                  className={classes.consoleButton} 
+                  component="a" 
+                  href="https://docs.baselinerops.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  VIEW_TECHNICAL_DOCS
+                </Button>
+                <Button fullWidth variant="outline" className={classes.consoleButton}>
+                  CONTACT_SIGNAL_COMMAND
+                </Button>
+              </Stack>
+            </Box>
+          </Stack>
+        </ScrollArea>
+      </Drawer>
       </AppShell>
     </>
   )

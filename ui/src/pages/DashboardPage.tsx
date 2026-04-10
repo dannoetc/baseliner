@@ -64,9 +64,11 @@ type Severity = 'Critical' | 'Warning' | 'Info'
 
 type RunRow = {
   id: string
+  deviceId: string
   host: string
   os: string
   status: string
+  date: string
   time: string
   duration: string
   durationSeconds: number
@@ -79,66 +81,43 @@ const resolveCssColor = (name: string, fallback: string) => {
 }
 
 /**
- * Unified Gauge Instruments Plugin: Draws tapered ticks and a tapered needle.
+ * Custom Chart.js plugin to draw a sleek laser line (needle) across the arc.
  */
-const gaugeInstrumentsPlugin = {
-  id: 'gaugeInstruments',
+const laserNeedlePlugin = {
+  id: 'laserNeedle',
   afterDatasetDraw(chart: any) {
-    const { ctx, data } = chart;
+    const { ctx, data, chartArea: { width, height } } = chart;
     if (!data.datasets || !data.datasets[0]) return;
-    
-    const meta = chart.getDatasetMeta(0);
-    if (!meta || !meta.data || !meta.data[0]) return;
-
-    const { x: centerX, y: centerY, innerRadius, outerRadius } = meta.data[0];
     
     const dataset = data.datasets[0];
     const value = dataset.data[0];
     const total = dataset.data[0] + dataset.data[1];
-    const tickColor = 'rgba(0, 0, 0, 0.12)';
-    const needleColor = dataset.backgroundColor[0];
+    const angle = (value / total) * 240 + 150; 
+    
+    const centerX = width / 2;
+    const centerY = height / 2;
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data[0]) return;
+    
+    const outerRadius = meta.data[0].outerRadius;
+    const innerRadius = meta.data[0].innerRadius;
+    
+    const rad = (angle * Math.PI) / 180;
+    const x1 = centerX + Math.cos(rad) * innerRadius;
+    const y1 = centerY + Math.sin(rad) * innerRadius;
+    const x2 = centerX + Math.cos(rad) * (outerRadius + 10);
+    const y2 = centerY + Math.sin(rad) * (outerRadius + 10);
 
     ctx.save();
-
-    for (let i = 0; i <= 100; i += 20) {
-      const angle = (i / 100) * 240 + 150;
-      const rad = (angle * Math.PI) / 180;
-      const xBase1 = centerX + Math.cos(rad - 0.02) * (innerRadius - 12);
-      const yBase1 = centerY + Math.sin(rad - 0.02) * (innerRadius - 12);
-      const xBase2 = centerX + Math.cos(rad + 0.02) * (innerRadius - 12);
-      const yBase2 = centerY + Math.sin(rad + 0.02) * (innerRadius - 12);
-      const xTip = centerX + Math.cos(rad) * (innerRadius - 3);
-      const yTip = centerY + Math.sin(rad) * (innerRadius - 3);
-
-      ctx.beginPath();
-      ctx.moveTo(xBase1, yBase1);
-      ctx.lineTo(xBase2, yBase2);
-      ctx.lineTo(xTip, yTip);
-      ctx.closePath();
-      ctx.fillStyle = tickColor;
-      ctx.fill();
-    }
-
-    const needleAngle = (value / total) * 240 + 150;
-    const needleRad = (needleAngle * Math.PI) / 180;
-    const xNBase1 = centerX + Math.cos(needleRad - 0.04) * (innerRadius - 15);
-    const yNBase1 = centerY + Math.sin(needleRad - 0.04) * (innerRadius - 15);
-    const xNBase2 = centerX + Math.cos(needleRad + 0.04) * (innerRadius - 15);
-    const yNBase2 = centerY + Math.sin(needleRad + 0.04) * (innerRadius - 15);
-    const xNTip = centerX + Math.cos(needleRad) * (outerRadius + 8);
-    const yNTip = centerY + Math.sin(needleRad) * (outerRadius + 8);
-
     ctx.beginPath();
-    ctx.moveTo(xNBase1, yNBase1);
-    ctx.lineTo(xNBase2, yNBase2);
-    ctx.lineTo(xNTip, yNTip);
-    ctx.closePath();
-    
-    ctx.shadowBlur = 12;
-    ctx.shadowColor = needleColor;
-    ctx.fillStyle = needleColor;
-    ctx.fill();
-
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = dataset.backgroundColor[0];
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = dataset.backgroundColor[0];
+    ctx.lineCap = 'butt';
+    ctx.stroke();
     ctx.restore();
   }
 };
@@ -181,8 +160,7 @@ const phosphorGlowPlugin = {
 };
 
 /**
- * Arc Meter with Tapered Instruments.
- * Supports specific CSS variable colors for dynamic drift logic.
+ * Arc Meter with Tapered Instruments and 'War-Room' Red.
  */
 function ArcMeter({
   value,
@@ -252,7 +230,8 @@ function ArcMeter({
 }
 
 /**
- * Vector Trace Analyzer: Density-Balanced and Normalized.
+ * Vector Trace Analyzer: Normalized continuous signal for 7d and 24h.
+ * Calibrated so signal never exceeds [ 100 ] graticule.
  */
 function TelemetryTrace({ 
   points, 
@@ -277,9 +256,9 @@ function TelemetryTrace({
   const red8 = resolveCssColor('--mantine-color-red-8', '#8e2018')
   
   const buckets = useMemo(() => {
-    const hoursCount = windowMode === '7d' ? 168 : 24
-    const intervalHours = windowMode === '7d' ? 4 : 1
-    const totalPoints = windowMode === '7d' ? 42 : 24
+    const is7d = windowMode === '7d'
+    const totalPoints = is7d ? 42 : 24
+    const intervalHours = is7d ? 4 : 1
     const result = []
     const now = new Date()
     now.setMinutes(0, 0, 0)
@@ -298,7 +277,7 @@ function TelemetryTrace({
         }
       })
       
-      const label = windowMode === '7d' 
+      const label = is7d 
         ? `${startTime.getMonth() + 1}/${startTime.getDate()} ${startTime.getHours()}:00`
         : startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -318,7 +297,7 @@ function TelemetryTrace({
         data: buckets.map(b => normalize(b.total - b.failed)),
         borderColor: olive6,
         backgroundColor: 'rgba(108, 139, 61, 0.05)',
-        borderWidth: 2.5,
+        borderWidth: 2.5, 
         stepped: true as const,
         pointRadius: 0,
         fill: true,
@@ -506,7 +485,15 @@ function FleetActivityWave({ dataPoints }: { dataPoints: number[] }) {
 /**
  * Equalizer Ribbon inside the Floating Command Dock.
  */
-function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id: string) => void }) {
+function EqualizerRibbon({ 
+  runs, 
+  onRunClick,
+  deviceNameById 
+}: { 
+  runs: RunRow[]; 
+  onRunClick: (id: string) => void;
+  deviceNameById: Record<string, string>;
+}) {
   const maxDuration = Math.max(...runs.map(r => r.durationSeconds), 10)
   
   return (
@@ -514,9 +501,6 @@ function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id
       <Group justify="space-between" mb={6} px="xs">
         <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
           Activity Command Dock
-        </Text>
-        <Text fz={9} c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>
-          Signal Intensity: Newer → Brighter
         </Text>
       </Group>
       <Box style={{ height: 36, display: 'flex', alignItems: 'flex-end', gap: 3 }}>
@@ -526,13 +510,18 @@ function EqualizerRibbon({ runs, onRunClick }: { runs: RunRow[]; onRunClick: (id
           const color = isFailed ? 'var(--mantine-color-red-8)' : 'var(--mantine-color-olive-5)'
           const recencyOpacity = Math.max(0.2, 1 - (idx / runs.length))
           
+          const resolvedHost = deviceNameById[run.deviceId] || run.host
+          const finalHost = (resolvedHost && !/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(resolvedHost)) ? resolvedHost : '[System Run]'
+
           return (
             <MantineTooltip
               key={run.id}
               label={
                 <Stack gap={0}>
-                  <Text fw={900} fz="xs" style={{ fontFamily: 'IBM Plex Sans' }}>{run.host}</Text>
-                  <Text fz={10} style={{ fontFamily: 'IBM Plex Sans' }}>{run.os} • {run.duration}</Text>
+                  <Text fw={900} fz="xs" style={{ fontFamily: 'IBM Plex Sans' }}>{finalHost}</Text>
+                  <Text fz={10} style={{ fontFamily: 'IBM Plex Sans' }}>
+                    {run.date} // {run.time} • {run.duration}
+                  </Text>
                 </Stack>
               }
               withArrow
@@ -631,6 +620,73 @@ const durationInSeconds = (start?: string | null, end?: string | null) => {
   return Math.max(0, Math.round((endDate.getTime() - startDate.getTime()) / 1000))
 }
 
+/**
+ * Unified Gauge Instruments Plugin: Draws tapered ticks and a tapered needle.
+ */
+const gaugeInstrumentsPlugin = {
+  id: 'gaugeInstruments',
+  afterDatasetDraw(chart: any) {
+    const { ctx, data } = chart;
+    if (!data.datasets || !data.datasets[0]) return;
+    
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data || !meta.data[0]) return;
+
+    const { x: centerX, y: centerY, innerRadius, outerRadius } = meta.data[0];
+    
+    const dataset = data.datasets[0];
+    const value = dataset.data[0];
+    const total = dataset.data[0] + dataset.data[1];
+    const tickColor = 'rgba(0, 0, 0, 0.12)';
+    const needleColor = dataset.backgroundColor[0];
+
+    ctx.save();
+
+    for (let i = 0; i <= 100; i += 20) {
+      const angle = (i / 100) * 240 + 150;
+      const rad = (angle * Math.PI) / 180;
+      
+      const xBase1 = centerX + Math.cos(rad - 0.02) * (innerRadius - 12);
+      const yBase1 = centerY + Math.sin(rad - 0.02) * (innerRadius - 12);
+      const xBase2 = centerX + Math.cos(rad + 0.02) * (innerRadius - 12);
+      const yBase2 = centerY + Math.sin(rad + 0.02) * (innerRadius - 12);
+      const xTip = centerX + Math.cos(rad) * (innerRadius - 3);
+      const yTip = centerY + Math.sin(rad) * (innerRadius - 3);
+
+      ctx.beginPath();
+      ctx.moveTo(xBase1, yBase1);
+      ctx.lineTo(xBase2, yBase2);
+      ctx.lineTo(xTip, yTip);
+      ctx.closePath();
+      ctx.fillStyle = tickColor;
+      ctx.fill();
+    }
+
+    const needleAngle = (value / total) * 240 + 150;
+    const needleRad = (needleAngle * Math.PI) / 180;
+    
+    const xNBase1 = centerX + Math.cos(needleRad - 0.04) * (innerRadius - 15);
+    const yNBase1 = centerY + Math.sin(needleRad - 0.04) * (innerRadius - 15);
+    const xNBase2 = centerX + Math.cos(needleRad + 0.04) * (innerRadius - 15);
+    const yNBase2 = centerY + Math.sin(needleRad + 0.04) * (innerRadius - 15);
+    const xNTip = centerX + Math.cos(needleRad) * (outerRadius + 8);
+    const yNTip = centerY + Math.sin(needleRad) * (outerRadius + 8);
+
+    ctx.beginPath();
+    ctx.moveTo(xNBase1, yNBase1);
+    ctx.lineTo(xNBase2, yNBase2);
+    ctx.lineTo(xNTip, yNTip);
+    ctx.closePath();
+    
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = needleColor;
+    ctx.fillStyle = needleColor;
+    ctx.fill();
+
+    ctx.restore();
+  }
+};
+
 export default function DashboardPage() {
   const navigate = useNavigate()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -677,7 +733,7 @@ export default function DashboardPage() {
     loadData(false)
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') loadData(true)
-    }, 30_000)
+    }, 20_000)
     return () => window.clearInterval(intervalId)
   }, [loadData])
 
@@ -704,13 +760,6 @@ export default function DashboardPage() {
 
   const statusColor = fleetStatus === 'Critical' ? 'red.8' : fleetStatus === 'Degraded' ? 'orange.5' : 'olive.7'
 
-  /**
-   * Drift Danger Color Logic:
-   * 0: olive.6 (Green)
-   * 1-3: orange.3 (Amber/Yellow)
-   * 4-10: orange.5 (Warning Orange)
-   * > 10: red.8 (Red Bad)
-   */
   const driftDangerColor = useMemo(() => {
     const count = deviceHealthSummary.stale
     if (count === 0) return '--mantine-color-olive-6'
@@ -725,10 +774,12 @@ export default function DashboardPage() {
       .slice(0, 60)
       .map((r) => ({
         id: r.id,
-        host: r.device_hostname || r.hostname || r.id,
+        deviceId: r.device_id || '',
+        host: r.device_hostname || r.hostname || '',
         os: [r.device_os, r.device_os_version].filter(Boolean).join(' ') || '—',
         status: normalizeStatus(r?.status || r?.summary?.status || 'unknown'),
-        time: formatRelativeTime(r.started_at),
+        date: new Date(r.started_at).toLocaleDateString([], { month: 'short', day: '2-digit' }),
+        time: new Date(r.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
         duration: formatDuration(r.started_at, r.ended_at),
         durationSeconds: durationInSeconds(r.started_at, r.ended_at),
       }))
@@ -775,7 +826,15 @@ export default function DashboardPage() {
                 <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
                   Fleet Activity Wave
                 </Text>
-                <Badge variant="dot" color="olive" size="sm">Signal Live</Badge>
+                <Badge 
+                  variant="filled" 
+                  color="olive.6" 
+                  size="sm" 
+                  leftSection={<div className={classes.liveDot} />}
+                  styles={{ label: { color: 'white', fontWeight: 800, fontSize: rem(9) } }}
+                >
+                  Signal Live
+                </Badge>
               </Group>
               <FleetActivityWave dataPoints={sparkMetrics} />
             </Box>
@@ -807,7 +866,6 @@ export default function DashboardPage() {
           <Group justify="space-between" mb="md">
             <Stack gap={2}>
               <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Triage Stream</Text>
-              <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Priority Incident Queue</Text>
             </Stack>
             <Button
               component={Link}
@@ -862,7 +920,6 @@ export default function DashboardPage() {
             <Group justify="space-between" mb="md">
               <Stack gap={2}>
                 <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Operational Pulse</Text>
-                <Text fz="xs" c="dimmed" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Vector Trace Analyzer</Text>
               </Stack>
               <Select
                 size="xs"
@@ -880,7 +937,7 @@ export default function DashboardPage() {
                 onSliceClick={(idx) => setPulseModalOpened(true)}
                 status={fleetStatus}
                 windowMode={pulseWindow}
-                fleetCount={deviceHealthSummary.total}
+                fleetCount={deviceHealthSummary.healthy}
               />
             ) : (
               <Group justify="center" h={200}><Loader size="sm" color="olive" /></Group>
@@ -888,7 +945,11 @@ export default function DashboardPage() {
           </Card>
 
           {/* SYSTEM ASSETS */}
-          <Card radius="lg" p="lg" className={classes.glassCard}>
+          <Card 
+            radius="lg" 
+            p="lg" 
+            className={`${classes.glassCard} ${classes.auraBox} ${classes.pulseAura}`}
+          >
             <Group justify="space-between" mb="md">
               <Text fw={900} fz="lg" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>System Assets</Text>
               <Button component={Link} to="/devices" size="xs" variant="subtle" color="olive">
@@ -924,6 +985,7 @@ export default function DashboardPage() {
       <EqualizerRibbon 
         runs={runRows} 
         onRunClick={(id) => setSelectedRunId(id)} 
+        deviceNameById={deviceNameById}
       />
 
       <OperationalPulseModal

@@ -62,3 +62,15 @@
 - Result:
   - `0.19.1` is present and `active: true`
   - `0.18.3` is present and `active: false`
+
+## April 2 Follow-up
+
+- The public `0.19.1` feed still needed one more refresh because `Update-BaselinerAgent.ps1` on the feed was older than the fixed source script.
+- Refreshing the feed also briefly reintroduced the private-directory `404` problem, so the published tree permissions were normalized again on:
+  - `/opt/baseliner/feed-data/agent/latest`
+  - `/opt/baseliner/feed-data/agent/releases/0.19.1`
+- The feed now serves the fixed updater script at both:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1`
+  - `https://feed.baseliner.online/agent/releases/0.19.1/Update-BaselinerAgent.ps1`
+- Verified public updater hash:
+  - `1b49f32e4becf3b081b65721a6aac8f655ae553f4073686aba5c8b7e413ab417`
