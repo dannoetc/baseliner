@@ -471,7 +471,7 @@ export default function DevicesPage() {
             </SimpleGrid>
           </Card>
 
-          <Card radius="lg" p={0} className={`${classes.glassCard} ${classes.auraBox}`}>
+          <Card radius="lg" p={0} className={`${classes.glassCard} ${classes.auraBox} ${classes.inventoryTableContainer}`}>
             <Table verticalSpacing="sm">
               <Table.Thead>
                 <Table.Tr>
