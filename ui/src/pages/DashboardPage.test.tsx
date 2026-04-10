@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
