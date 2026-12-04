@@ -51,6 +51,78 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20261204-002
+
+- Status: `in_progress`
+- Severity: `S1`
+- First seen: `2026-12-04` (GitHub Dependabot review)
+- Last updated: `2026-12-04`
+- Reported by: `engineering`
+- Owner: `engineering`
+- Area: `server, control-plane, frontend dependency locks and control-ui image`
+- Environment: GitHub default branch at `de6f2c46`; replacement VPS is not yet serving Baseliner
+
+#### Symptoms
+- Dependabot reported 211 open alerts: 11 critical, 78 high, 103 medium, and 19 low. Alerts repeat across manifests; two critical alerts affect direct server runtime dependencies (`anyio` and `certifi`).
+
+#### Reproduction
+1. Inspect the repository's open Dependabot alerts and the pinned Python requirements and npm lockfiles at `de6f2c46`.
+2. Run `npm audit` in each frontend directory to confirm the stale build-tool packages.
+3. Inspect `control-ui/Dockerfile`: its original single-stage image serves with Vite preview and retains development dependencies.
+
+#### Evidence
+- The old server requirements pinned `anyio==4.12.0` and `certifi==2025.11.12`; the three frontend locks pinned vulnerable React Router, Vitest, and Tinypool versions.
+- Dependabot examples: server alerts `#182` and `#243`; frontend alerts `#82` and `#247`.
+- The original control UI image ran `npm run preview` from the Node build stage.
+
+#### Impact
+- Vulnerable runtime packages can affect the server's TLS trust and availability under the advisories' stated conditions. Development-tool alerts also affect build/test environments; the old control UI image included those packages in its serving container.
+
+#### Root Cause
+- Dependency pins and lockfiles were not refreshed as security fixes became available. The control UI image did not separate build tooling from serving files.
+
+#### Resolution
+- In progress on `security/dependabot-refresh`: update the affected Python pins as a compatible set, refresh React Router and test-tool locks, and serve compiled control UI assets from a separate nginx stage.
+
+#### Verification
+- Python dependency resolution and `pip check` pass in isolated server and control-plane environments. The server suite reached 178 passes before an obsolete route-discovery test helper failed; all three such helpers were updated and their focused tests pass. A full server rerun is pending. The control-plane suite reached 86 passes before a Windows Bash subprocess test failed before its mock could run.
+- After clean `npm ci` installs, `npm audit fix` reports zero vulnerabilities in all three frontend lockfiles. All three production builds pass with Vite `7.3.8`; control UI tests pass (`20`) and focused tenant UI tests pass (`25`). The tenant UI's full local suite has unrelated failures, including an existing double-encoded JSON parser expectation.
+- Pending: GitHub Dependabot rescan, full CI, and replacement-VPS image/runtime smoke. Keep this entry open until those checks complete.
+
+### BUG-20261204-003
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-12-04` (tenant UI suite during dependency refresh)
+- Last updated: `2026-12-04`
+- Reported by: `engineering`
+- Owner: `engineering`
+- Area: `tenant UI command output parsing`
+- Environment: local Windows Node `25.9.0`, Vitest `4.1.12`; source behavior is independent of the test runner
+
+#### Symptoms
+- Double-encoded JSON command output is displayed as unparsed text instead of structured output.
+
+#### Reproduction
+1. Run `npx vitest run src/pages/DeviceDetailPage.test.ts -t 'parses a double-encoded JSON string'` in `ui/`.
+2. Observe `result.parsed` is `null` rather than the JSON object expected by the existing test.
+
+#### Evidence
+- The focused test fails with `expected null to deeply equal { network: { adapters: [] } }`.
+- `parseCommandOutput` in `ui/src/components/devices/DeviceDetailConsole.utils.ts` parses the outer JSON once and returns `null` when it is a string.
+
+#### Impact
+- Operators cannot use the structured command-output view for double-encoded JSON payloads.
+
+#### Root Cause
+- The parser does not attempt to decode a JSON string containing a second JSON document.
+
+#### Resolution
+- Pending a focused UI fix; this defect was found while verifying the dependency refresh and is tracked separately from the security work.
+
+#### Verification
+- Existing test reproduces the issue. The five focused tenant UI test files used for dependency verification pass (`25` tests); a full tenant UI suite remains to be triaged on the CI Node version.
+
 ### BUG-20261204-001
 
 - Status: `fixed_pending_verify`

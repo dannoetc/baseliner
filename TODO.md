@@ -371,6 +371,10 @@ Backlog for deferred engineering follow-ups.
 
 ## UX Notes Follow-ups
 
+- [ ] Fix double-encoded command output parsing and rerun the tenant UI suite (`BUG-20261204-003`)
+  - Decode JSON string payloads one additional level while preserving raw output for operators.
+  - Recheck the full UI suite on CI's Node 22 runtime to separate product failures from local Windows timing/storage issues.
+
 - [ ] Fix stale-apply misclassification for quick no-change heartbeats
   - Scope:
     - align the server heartbeat freshness override with the agent quick-run contract
