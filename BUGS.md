@@ -85,8 +85,9 @@ Purpose:
 - In progress on `security/dependabot-refresh`: update the affected Python pins as a compatible set, refresh React Router and test-tool locks, and serve compiled control UI assets from a separate nginx stage.
 
 #### Verification
-- Python dependency resolution and `pip check` pass in isolated server and control-plane environments. The server suite reached 178 passes before an obsolete route-discovery test helper failed; all three such helpers were updated and their focused tests pass. A full server rerun is pending. The control-plane suite reached 86 passes before a Windows Bash subprocess test failed before its mock could run.
+- Python dependency resolution and `pip check` pass in isolated server and control-plane environments. A fresh `pip-audit` of both refreshed requirement sets reports zero known vulnerabilities. The server suite reached 178 passes before an obsolete route-discovery test helper failed; all three such helpers were updated and their focused tests pass. A full server rerun is pending. The control-plane suite reached 86 passes before a Windows Bash subprocess test failed before its mock could run; seven focused control-plane tests pass after the FastAPI/Starlette update.
 - After clean `npm ci` installs, `npm audit fix` reports zero vulnerabilities in all three frontend lockfiles. All three production builds pass with Vite `7.3.8`; control UI tests pass (`20`) and focused tenant UI tests pass (`25`). The tenant UI's full local suite has unrelated failures, including an existing double-encoded JSON parser expectation.
+- The first draft-PR CI run passed the control UI image smoke, Ruff, and dependency installation. MyPy found two agent test dictionaries inferred too narrowly and Windows registry names that need platform-aware type suppression on Linux; these checks have been corrected for the next run.
 - Pending: GitHub Dependabot rescan, full CI, and replacement-VPS image/runtime smoke. Keep this entry open until those checks complete.
 
 ### BUG-20261204-003
