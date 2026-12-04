@@ -83,6 +83,7 @@ Purpose:
 
 #### Resolution
 - In progress on `security/dependabot-refresh`: update the affected Python pins as a compatible set, refresh React Router and test-tool locks, and serve compiled control UI assets from a separate nginx stage.
+- Bumped the server package/runtime version to `0.12.0` and control plane package/runtime version to `0.3.0` for this hardening release. The agent runtime version stays at `0.19.3` because its executable behavior is unchanged in this PR.
 
 #### Verification
 - Python dependency resolution and `pip check` pass in isolated server and control-plane environments. A fresh `pip-audit` of both refreshed requirement sets reports zero known vulnerabilities. Local focused tests pass for the updated route helpers, agent transitions (`12`), and control-plane FastAPI/Starlette behavior (`7`). The earlier full Windows runs were interrupted by route-helper and Windows Bash subprocess issues; the complete server, agent, and control-plane suites now pass in Linux CI.
