@@ -10,7 +10,9 @@ use crate::snapshot::Snapshot;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::os::windows::process::CommandExt;
 use std::mem::size_of;
+use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -37,6 +39,8 @@ const APP_CLASS_NAME: &str = "BaselinerTrayAppWindow.v1";
 const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\BaselinerAgentTraySingleton.v1";
 const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\BaselinerAgent.Ui.v1";
 const DEFAULT_REFRESH_SECONDS: u32 = 5;
+const FALLBACK_RETRY_SECONDS: u64 = 60;
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const TRAY_ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -63,6 +67,7 @@ struct AppState {
     healthy_icon: windows::Win32::UI::WindowsAndMessaging::HICON,
     offline_icon: windows::Win32::UI::WindowsAndMessaging::HICON,
     latest_snapshot: Option<Snapshot>,
+    last_fallback_attempt: Option<Instant>,
     status_hwnd: HWND,
     exiting: bool,
 }
@@ -132,6 +137,7 @@ fn main() -> Result<(), String> {
             healthy_icon,
             offline_icon,
             latest_snapshot: None,
+            last_fallback_attempt: None,
             status_hwnd: HWND::default(),
             exiting: false,
         });
@@ -246,7 +252,7 @@ unsafe fn refresh_snapshot(hwnd: HWND, show_success_balloon: bool) {
         return;
     };
 
-    match fetch_snapshot(&state.options) {
+    match fetch_snapshot(state) {
         Ok(snapshot) => {
             let icon = if snapshot.is_offline {
                 state.offline_icon
@@ -486,14 +492,36 @@ unsafe extern "system" fn app_wnd_proc(
     }
 }
 
-fn fetch_snapshot(options: &RuntimeOptions) -> Result<Snapshot, String> {
-    match broker::get_snapshot(&options.pipe_name) {
-        Ok(snapshot) => Ok(snapshot),
-        Err(err) => {
-            let raw = invoke_agent_command(options, "tray-status", &[])?;
-            let mut snapshot = Snapshot::from_json(&raw, "local fallback");
-            snapshot.source_label = format!("local fallback (broker unavailable: {err})");
+fn fallback_retry_due(last_attempt: Option<Instant>, now: Instant) -> bool {
+    last_attempt.map_or(true, |last| {
+        now.saturating_duration_since(last) >= Duration::from_secs(FALLBACK_RETRY_SECONDS)
+    })
+}
+
+fn fetch_snapshot(state: &mut AppState) -> Result<Snapshot, String> {
+    match broker::get_snapshot(&state.options.pipe_name) {
+        Ok(snapshot) => {
+            state.last_fallback_attempt = None;
             Ok(snapshot)
+        }
+        Err(err) => {
+            let now = Instant::now();
+            if !fallback_retry_due(state.last_fallback_attempt, now) {
+                if let Some(cached) = state.latest_snapshot.clone() {
+                    return Ok(cached.with_broker_failure(format!(
+                        "cached status (broker unavailable: {err})"
+                    )));
+                }
+            }
+            state.last_fallback_attempt = Some(now);
+            match invoke_agent_command(&state.options, "tray-status", &[]) {
+                Ok(raw) => {
+                    Ok(Snapshot::from_json(&raw, "local fallback").with_broker_failure(
+                        format!("local fallback (broker unavailable: {err})"),
+                    ))
+                }
+                Err(cli_err) => Ok(Snapshot::broker_unavailable(&err, &cli_err)),
+            }
         }
     }
 }
@@ -520,6 +548,7 @@ fn invoke_agent_command(
 ) -> Result<String, String> {
     let agent_exe = resolve_agent_exe_path()?;
     let output = Command::new(&agent_exe)
+        .creation_flags(CREATE_NO_WINDOW)
         .arg("--config")
         .arg(&options.config_path)
         .arg("--state-dir")
@@ -616,7 +645,8 @@ fn tray_notification_code(lparam: LPARAM) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::tray_notification_code;
+    use super::{fallback_retry_due, tray_notification_code};
+    use std::time::{Duration, Instant};
     use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONDBLCLK};
 
@@ -627,5 +657,13 @@ mod tests {
 
         assert_eq!(tray_notification_code(dbl_click), WM_LBUTTONDBLCLK);
         assert_eq!(tray_notification_code(context_menu), WM_CONTEXTMENU);
+    }
+
+    #[test]
+    fn offline_fallback_process_is_throttled_while_broker_is_missing() {
+        let now = Instant::now();
+        assert!(fallback_retry_due(None, now));
+        assert!(!fallback_retry_due(Some(now), now + Duration::from_secs(5)));
+        assert!(fallback_retry_due(Some(now), now + Duration::from_secs(60)));
     }
 }

@@ -154,6 +154,7 @@ Stop-Service -Name BaselinerAgent
 - Installer-managed deployments register all-users startup for `baseliner-tray.exe` via `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\BaselinerAgentTray`.
 - Tray enforces a single-instance mutex per user session to avoid duplicate icons.
 - Tray mode is broker-first: it fetches data from the service UI broker and only falls back to local snapshot reads if broker access fails.
+- If the service broker is unavailable, the tray keeps checking for recovery on its normal refresh interval but limits local fallback command launches to once per minute. The tray shows an offline state if the fallback command also fails.
 - Start it manually from an interactive user shell:
 
 ```powershell

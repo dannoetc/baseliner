@@ -51,6 +51,49 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20261204-001
+
+- Status: `fixed_pending_verify`
+- Severity: `S3`
+- First seen: `2026-12-04` (operator report; exact occurrence time unknown)
+- Last updated: `2026-12-04`
+- Reported by: `operator`
+- Owner: `engineering`
+- Area: `Windows agent tray / offline status fallback`
+- Environment: local Windows endpoint with agent `0.19.2`; server is no longer reachable
+
+#### Symptoms
+- When the agent cannot reach the server, retry activity opens many visible command prompt windows in the interactive session.
+
+#### Reproduction
+1. Run the installed tray while the service broker is unavailable (for example, with `BaselinerAgent` stopped).
+2. Leave the tray running through several refresh intervals and observe console launches.
+3. Separately test remote-server loss while the local service broker remains healthy.
+
+#### Evidence
+- Operator reported repeated visible command prompt windows during the offline period.
+- `agent/desktop/baseliner-tray/src/main.rs` polls every five seconds by default and invokes `baseliner-agent.exe tray-status` on every failed broker request without a hidden-process flag.
+- `agent/src/baseliner_agent/status.py` runs `sc query` and `sc qc` without `CREATE_NO_WINDOW` while collecting the fallback snapshot.
+- On `2026-12-04`, the installed `BaselinerAgent` service was stopped and disabled. Installed executable hashes matched the local 0.19.2 build artifacts. The earlier storm could not be observed live because the tray and service were not running.
+
+#### Impact
+- Repeated console windows disrupt endpoint users. The fallback starts unnecessary child processes at each refresh interval.
+
+#### Root Cause
+- The tray's broker fallback repeatedly launched console executables without suppressing their windows. The original trigger path still needs an interactive offline smoke test.
+
+#### Resolution
+- Source fix: keep broker recovery checks at five-second intervals, but limit fallback agent command launches to once per minute. Mark cached status as degraded while the broker is unavailable.
+- Run the fallback agent process with `CREATE_NO_WINDOW` and apply the same flag to its `sc query` and `sc qc` child commands.
+- Bumped the agent source version from `0.19.2` to `0.19.3` and documented the offline tray behavior in `agent/README.md`.
+
+#### Verification
+- `cargo test --offline --manifest-path agent/desktop/baseliner-tray/Cargo.toml` -> `5 passed`.
+- `agent/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider --basetemp .tmp/pytest-agent-20261204 agent/tests` -> `186 passed`.
+- `ruff check` and `ruff format --check` pass on the changed Python files. Wider agent checks fail on pre-existing formatting/import-order issues in untouched files.
+- `cargo build --offline --release --manifest-path agent/desktop/baseliner-tray/Cargo.toml` -> passed.
+- Pending: packaged-agent build and interactive Windows smoke test with broker loss and remote-server loss. Do not publish the 0.19.3 payload until this check and CI are complete.
+
 ### BUG-20260409-003
 
 - Status: `resolved`

@@ -12,6 +12,35 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn with_broker_failure(mut self, source_label: String) -> Self {
+        self.tier = String::from("error");
+        self.is_offline = true;
+        self.source_label = source_label;
+        if !self.issues_text.contains("ui_broker_unavailable") {
+            self.issues_text = if self.issues_text == "none" {
+                String::from("ui_broker_unavailable")
+            } else {
+                format!("ui_broker_unavailable\r\n{}", self.issues_text)
+            };
+        }
+        self
+    }
+
+    pub fn broker_unavailable(broker_error: &str, fallback_error: &str) -> Self {
+        let raw = serde_json::json!({
+            "tier": "error",
+            "issues": ["ui_broker_unavailable"],
+            "broker_error": broker_error,
+            "fallback_error": fallback_error,
+        })
+        .to_string();
+        let mut snapshot = Self::from_json(&raw, "local service unavailable");
+        snapshot.status_text = normalize_for_windows_edit(
+            "The local agent service is unavailable. Status will refresh when it recovers.",
+        );
+        snapshot.with_broker_failure(String::from("local service unavailable"))
+    }
+
     pub fn from_json(raw: &str, source: &str) -> Self {
         let v: serde_json::Value =
             serde_json::from_str(raw).unwrap_or(serde_json::Value::Object(Default::default()));
@@ -180,6 +209,24 @@ fn normalize_for_windows_edit(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::Snapshot;
+
+    #[test]
+    fn broker_failure_stays_visible_without_a_fallback_process() {
+        let snapshot = Snapshot::broker_unavailable("pipe missing", "agent command failed");
+        assert!(snapshot.is_offline);
+        assert_eq!(snapshot.tier, "error");
+        assert!(snapshot.issues_text.contains("ui_broker_unavailable"));
+        assert!(snapshot.raw_json.contains("agent command failed"));
+    }
+
+    #[test]
+    fn cached_healthy_snapshot_is_marked_offline_when_broker_fails() {
+        let snapshot = Snapshot::from_json(r#"{"tier":"healthy","issues":[]}"#, "broker")
+            .with_broker_failure(String::from("cached status"));
+        assert_eq!(snapshot.tier, "error");
+        assert!(snapshot.is_offline);
+        assert!(snapshot.issues_text.contains("ui_broker_unavailable"));
+    }
 
     #[test]
     fn snapshot_formats_multiline_windows_text() {

@@ -27,6 +27,7 @@ def _query_service_status() -> dict[str, Any]:
             text=True,
             timeout=3,
             shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
         if result.returncode == 0:
@@ -54,6 +55,7 @@ def _query_service_status() -> dict[str, Any]:
                 text=True,
                 timeout=3,
                 shell=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if result2.returncode == 0:
                 for line in result2.stdout.split("\n"):
