@@ -15,7 +15,13 @@ from baseliner_server.api.deps import (
 )
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
-from baseliner_server.db.models import AdminKey, AdminScope, Device, DeviceUpdateOffer, UpdateApproval
+from baseliner_server.db.models import (
+    AdminKey,
+    AdminScope,
+    Device,
+    DeviceUpdateOffer,
+    UpdateApproval,
+)
 from baseliner_server.schemas.updates import (
     DeviceUpdateOfferRecord,
     UpdateActionRequest,
@@ -29,10 +35,10 @@ from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_cache import PolicyCacheKey, policy_snapshot_cache
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.updates import (
-    build_tenant_policy_winget_lookup,
     build_library_winget_lookup,
-    enrich_offer_record,
+    build_tenant_policy_winget_lookup,
     enqueue_update_command,
+    enrich_offer_record,
     extract_policy_winget_ids,
     list_update_history,
     normalize_scope,

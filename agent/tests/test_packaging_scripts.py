@@ -87,8 +87,10 @@ def test_update_script_supports_local_payload_hashes_and_transcript() -> None:
     assert "deferred-update-" in text
     assert 'Join-Path $programData "Baseliner\\updates"' in text
     assert 'Join-Path $WorkDir "Continue-BaselinerAgentUpdate.ps1"' in text
-    assert '$installerArgsJsonLiteral = Quote-PowerShellSingleQuoted -Value $installerArgsJson' in text
-    assert '`$installerArgsJson = $installerArgsJsonLiteral' in text
+    assert (
+        "$installerArgsJsonLiteral = Quote-PowerShellSingleQuoted -Value $installerArgsJson" in text
+    )
+    assert "`$installerArgsJson = $installerArgsJsonLiteral" in text
     assert "foreach (`$value in @((`$installerArgsJson | ConvertFrom-Json)))" in text
 
 
@@ -98,8 +100,13 @@ def test_prepare_release_script_generates_hash_manifest() -> None:
     assert 'hash_manifest_path="${payload_dir}/manifest.sha256"' in text
     assert '! -name "manifest.sha256"' in text
     assert 'sha256sum "${rel}"' in text
-    assert 'create_bundle_zip "${versioned_dir}" "${versioned_dir}/baseliner-agent-bundle.zip"' in text
-    assert 'create_bundle_zip "${latest_stage_dir}" "${latest_stage_dir}/baseliner-agent-bundle.zip"' in text
+    assert (
+        'create_bundle_zip "${versioned_dir}" "${versioned_dir}/baseliner-agent-bundle.zip"' in text
+    )
+    assert (
+        'create_bundle_zip "${latest_stage_dir}" "${latest_stage_dir}/baseliner-agent-bundle.zip"'
+        in text
+    )
     assert 'latest_bundle_url="${latest_payload_base_url}/baseliner-agent-bundle.zip"' in text
     assert 'cp -f "${repair_path}" "${versioned_dir}/Repair-BaselinerAgent.ps1"' in text
     assert 'cp -f "${repair_path}" "${latest_stage_dir}/Repair-BaselinerAgent.ps1"' in text

@@ -439,7 +439,11 @@ def _apply_resource_transitions(
 
             event_type = _compute_transition(from_presence, to_presence, from_version, to_version)
             changed_by_agent = bool(item.get("changed"))
-            if event_type == "no_change" and previous and previous.get("fingerprint") != to_fingerprint:
+            if (
+                event_type == "no_change"
+                and previous
+                and previous.get("fingerprint") != to_fingerprint
+            ):
                 event_type = "state_uncertain"
 
             transition = {

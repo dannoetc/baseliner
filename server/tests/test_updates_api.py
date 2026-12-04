@@ -651,26 +651,56 @@ def test_summary_includes_staleness_metrics(client, db, admin_headers):
     device = _create_device(db)
 
     # Fresh offer
-    db.add(DeviceUpdateOffer(
-        tenant_id=DEFAULT_TENANT_ID, device_id=device.id, source="winget",
-        update_key="fresh-pkg", title="Fresh", classification="software",
-        kb_ids_json=[], reboot_required=False, status="available", raw={},
-        detected_at=utcnow(), last_seen_at=utcnow(),
-    ))
+    db.add(
+        DeviceUpdateOffer(
+            tenant_id=DEFAULT_TENANT_ID,
+            device_id=device.id,
+            source="winget",
+            update_key="fresh-pkg",
+            title="Fresh",
+            classification="software",
+            kb_ids_json=[],
+            reboot_required=False,
+            status="available",
+            raw={},
+            detected_at=utcnow(),
+            last_seen_at=utcnow(),
+        )
+    )
     # Aging offer (30 hours old)
-    db.add(DeviceUpdateOffer(
-        tenant_id=DEFAULT_TENANT_ID, device_id=device.id, source="winget",
-        update_key="aging-pkg", title="Aging", classification="software",
-        kb_ids_json=[], reboot_required=False, status="available", raw={},
-        detected_at=utcnow() - timedelta(hours=30), last_seen_at=utcnow() - timedelta(hours=30),
-    ))
+    db.add(
+        DeviceUpdateOffer(
+            tenant_id=DEFAULT_TENANT_ID,
+            device_id=device.id,
+            source="winget",
+            update_key="aging-pkg",
+            title="Aging",
+            classification="software",
+            kb_ids_json=[],
+            reboot_required=False,
+            status="available",
+            raw={},
+            detected_at=utcnow() - timedelta(hours=30),
+            last_seen_at=utcnow() - timedelta(hours=30),
+        )
+    )
     # Stale offer (80 hours old)
-    db.add(DeviceUpdateOffer(
-        tenant_id=DEFAULT_TENANT_ID, device_id=device.id, source="winget",
-        update_key="stale-pkg", title="Stale", classification="software",
-        kb_ids_json=[], reboot_required=False, status="available", raw={},
-        detected_at=utcnow() - timedelta(hours=80), last_seen_at=utcnow() - timedelta(hours=80),
-    ))
+    db.add(
+        DeviceUpdateOffer(
+            tenant_id=DEFAULT_TENANT_ID,
+            device_id=device.id,
+            source="winget",
+            update_key="stale-pkg",
+            title="Stale",
+            classification="software",
+            kb_ids_json=[],
+            reboot_required=False,
+            status="available",
+            raw={},
+            detected_at=utcnow() - timedelta(hours=80),
+            last_seen_at=utcnow() - timedelta(hours=80),
+        )
+    )
     db.commit()
 
     resp = client.get("/api/v1/admin/updates/summary", headers=admin_headers)

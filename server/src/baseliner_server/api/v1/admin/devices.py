@@ -119,12 +119,6 @@ from baseliner_server.schemas.device_commands import (
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
 from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.policy import EffectivePolicyResponse
-from baseliner_server.services.updates import (
-    clean_update_terminal_output,
-    is_update_command,
-    sanitize_update_command_data,
-    sanitize_update_command_json_text,
-)
 from baseliner_server.schemas.run_detail import RunItemDetail
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_capabilities import (
@@ -146,6 +140,12 @@ from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
+)
+from baseliner_server.services.updates import (
+    clean_update_terminal_output,
+    is_update_command,
+    sanitize_update_command_data,
+    sanitize_update_command_json_text,
 )
 
 from ._common import (
@@ -1465,7 +1465,9 @@ def list_device_command_events(
                 data=(
                     sanitize_update_command_data(event.data)
                     if is_update_command(row) and isinstance(event.data, dict)
-                    else event.data if isinstance(event.data, dict) else {}
+                    else event.data
+                    if isinstance(event.data, dict)
+                    else {}
                 ),
                 created_at=event.created_at,
             )

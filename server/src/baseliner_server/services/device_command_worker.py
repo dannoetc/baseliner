@@ -108,7 +108,9 @@ def _process_stale_leased_commands_batch_with_session(db: Session, *, batch_size
                 ),
                 data={
                     "expires_at": row.expires_at.isoformat() if row.expires_at else None,
-                    "lease_expires_at": row.lease_expires_at.isoformat() if row.lease_expires_at else None,
+                    "lease_expires_at": row.lease_expires_at.isoformat()
+                    if row.lease_expires_at
+                    else None,
                     "completed_at": now.isoformat(),
                     "reason": (
                         "command_ttl_expired_before_lease"

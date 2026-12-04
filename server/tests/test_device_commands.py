@@ -187,8 +187,7 @@ def test_get_device_command_detail_sanitizes_update_spinner_output(
             message="Command execution failed.",
             data={
                 "error": (
-                    "update_install source=winget exit_code=124: timeout after 1800s"
-                    "\n|\n/\n-\n\\"
+                    "update_install source=winget exit_code=124: timeout after 1800s\n|\n/\n-\n\\"
                 )
             },
             created_at=_utcnow(),

@@ -60,7 +60,9 @@ class DeviceUpdateOfferRecord(BaseModel):
     # Server-computed enrichment
     freshness_state: str | None = None  # "fresh" | "aging" | "stale"
     freshness_age_hours: float | None = None
-    ownership_state: str | None = None  # "windows_update" | "managed_by_policy" | "library_managed" | "ad_hoc"
+    ownership_state: str | None = (
+        None  # "windows_update" | "managed_by_policy" | "library_managed" | "ad_hoc"
+    )
     ownership_library_item_id: str | None = None
     ownership_library_item_name: str | None = None
 

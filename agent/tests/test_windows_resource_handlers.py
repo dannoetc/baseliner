@@ -31,11 +31,11 @@ from baseliner_agent.resources.windows_resources import (  # noqa: E402
     WindowsFirewallProfileHandler,
     WindowsFirewallRuleHandler,
     WindowsLocalGroupHandler,
-    WindowsScheduledTaskHandler,
     WindowsLocalGroupMemberHandler,
     WindowsLocalUserHandler,
     WindowsRegistryKeyHandler,
     WindowsRegistryValueHandler,
+    WindowsScheduledTaskHandler,
     WindowsServiceHandler,
     WindowsUserRightsAssignmentHandler,
 )

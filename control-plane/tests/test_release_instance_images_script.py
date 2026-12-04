@@ -448,7 +448,7 @@ def test_release_script_uses_sudo_fallback_for_k3s_permission_denied(tmp_path: P
         'if [ "$1" = "true" ]; then\n'
         "  exit 0\n"
         "fi\n"
-        "K3S_ALLOW=1 exec \"$@\"\n",
+        'K3S_ALLOW=1 exec "$@"\n',
     )
 
     env = os.environ.copy()

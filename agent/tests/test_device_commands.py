@@ -1129,8 +1129,7 @@ def test_execute_update_action_install_timeout_includes_source_and_output_tails(
             exit_code=124,
             stdout="winget stdout line 1\n|\n/\nwinget stdout line 2",
             stderr=(
-                ("x" * 700)
-                + "\n|\n/\n-\n\\\ntimeout after 1800s; killed process tree pid=13536"
+                ("x" * 700) + "\n|\n/\n-\n\\\ntimeout after 1800s; killed process tree pid=13536"
             ),
             engine="powershell",
         )
@@ -1363,7 +1362,10 @@ def test_process_device_commands_agent_update_preserves_failure_tail(monkeypatch
 
     out = json.loads(body["output"])
     assert out["stderr_truncated"] is True
-    assert out["update_transcript_path"] == "C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log"
+    assert (
+        out["update_transcript_path"]
+        == "C:\\ProgramData\\Baseliner\\logs\\update-20260402-134153.log"
+    )
     assert "component-0000.bin" in out["stderr"]
     assert "BulkTokenId/BulkSecret is required for initial enrollment" in out["stderr"]
     assert "BulkTokenId/BulkSecret is required for initial enrollment" in out["stderr_tail"]

@@ -17,7 +17,9 @@ def _prepare_repo(tmp_path: Path) -> Path:
     temp_repo.mkdir()
 
     script_path = temp_repo / "deploy_baseliner.sh"
-    script_path.write_text((repo_root / "deploy_baseliner.sh").read_text(encoding="utf-8"), encoding="utf-8")
+    script_path.write_text(
+        (repo_root / "deploy_baseliner.sh").read_text(encoding="utf-8"), encoding="utf-8"
+    )
     script_path.chmod(0o755)
 
     for name in (

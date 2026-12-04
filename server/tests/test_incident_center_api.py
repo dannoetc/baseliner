@@ -333,7 +333,9 @@ def test_approved_queue_item_completes_after_playbook_success(client, db, admin_
     )
     assert queue_after.status_code == 200, queue_after.text
     queue_item_after = next(
-        item for item in queue_after.json()["items"] if item.get("playbook_run_id") == playbook_run_id
+        item
+        for item in queue_after.json()["items"]
+        if item.get("playbook_run_id") == playbook_run_id
     )
     assert queue_item_after["status"] == "completed"
 

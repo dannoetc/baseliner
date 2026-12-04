@@ -412,7 +412,9 @@ def materialize_proof_of_control(
         ExposureWindow.status == ExposureWindowStatus.open,
     )
     if baseline_pack_id is not None:
-        open_window_stmt = open_window_stmt.where(ExposureWindow.baseline_pack_id == baseline_pack_id)
+        open_window_stmt = open_window_stmt.where(
+            ExposureWindow.baseline_pack_id == baseline_pack_id
+        )
     open_windows = {
         _scope_key(
             device_id=row.device_id,

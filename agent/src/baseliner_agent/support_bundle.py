@@ -235,16 +235,23 @@ def _try_run(cmd: list[str], timeout_s: float = 5.0) -> tuple[int | None, str, s
 
 def _collect_tray_registry_diagnostic() -> dict[str, Any]:
     diag: dict[str, Any] = {"managed_startup_registered": False, "command": None, "error": None}
-    
+
     # We use a fast platform-independent check for tests to bypass the import
     import os
+
     if os.name != "nt":
         diag["error"] = "not_windows"
         return diag
 
     try:
         import winreg  # type: ignore
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as key:
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        ) as key:
             try:
                 val, _ = winreg.QueryValueEx(key, "BaselinerAgentTray")
                 diag["managed_startup_registered"] = True

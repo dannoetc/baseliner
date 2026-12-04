@@ -182,9 +182,7 @@ def test_sql_vs_evaluator_equivalence(db):
 
 
 def test_string_contains_evaluator_is_case_insensitive():
-    rule = RULE_ADAPTER.validate_python(
-        {"op": "contains", "field": "os.name", "value": "windows"}
-    )
+    rule = RULE_ADAPTER.validate_python({"op": "contains", "field": "os.name", "value": "windows"})
     matched, reason = evaluate_rule(rule, {"os": {"name": "Windows 11 Pro"}})
     assert matched is True
     assert reason["matched"] is True

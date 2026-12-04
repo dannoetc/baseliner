@@ -293,7 +293,9 @@ def test_winget_transition_carries_observed_before_and_after() -> None:
         },
     }
     # Seed installed state so transition is "uninstalled→installed"
-    _apply_resource_transitions(state=state, items=[_winget_item(installed=False, version="")], logs=[])
+    _apply_resource_transitions(
+        state=state, items=[_winget_item(installed=False, version="")], logs=[]
+    )
     logs = []
     counts = _apply_resource_transitions(state=state, items=[item], logs=logs)
 

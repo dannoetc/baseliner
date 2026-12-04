@@ -129,9 +129,7 @@ def compute_offer_freshness(detected_at: Any, now: Any) -> tuple[str, float | No
     return "stale", round(age_hours, 2)
 
 
-def build_library_winget_lookup(
-    db: Session, *, tenant_id: uuid.UUID
-) -> dict[str, dict[str, str]]:
+def build_library_winget_lookup(db: Session, *, tenant_id: uuid.UUID) -> dict[str, dict[str, str]]:
     """Return a map of normalized winget_id -> {id, name} for all active, visible library items."""
     rows = list(
         db.scalars(
@@ -448,9 +446,7 @@ def enqueue_update_command(
                 DeviceCommand.tenant_id == tenant_id,
                 DeviceCommand.device_id == device_id,
                 DeviceCommand.type == DeviceCommandType.one_off,
-                DeviceCommand.status.in_(
-                    [DeviceCommandStatus.pending, DeviceCommandStatus.leased]
-                ),
+                DeviceCommand.status.in_([DeviceCommandStatus.pending, DeviceCommandStatus.leased]),
             )
             .order_by(DeviceCommand.created_at.desc())
         ).all()
