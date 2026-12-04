@@ -111,6 +111,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm test -- --run
           node ../scripts/check-frontend-bundle-size.mjs --app control-ui --assets dist/assets --max-entry-kb 520 --max-chunk-kb 900
 
       - name: Control-plane package build
@@ -134,3 +135,27 @@ jobs:
           print("alembic heads:", heads)
           assert len(heads) == 1, f"Expected 1 alembic head, got {len(heads)}: {heads}"
           PY
+
+  control-ui-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build serving image
+        run: docker build --file control-ui/Dockerfile --tag baseliner-control-ui:ci .
+
+      - name: Verify static serving image
+        run: |
+          docker run --rm --entrypoint sh baseliner-control-ui:ci -c 'test -f /usr/share/nginx/html/index.html && test ! -e /app/node_modules && ! command -v node'
+          docker run --rm baseliner-control-ui:ci nginx -t
+          docker run -d --name control-ui-ci -p 127.0.0.1:5174:5174 baseliner-control-ui:ci
+          trap 'docker rm -f control-ui-ci >/dev/null 2>&1 || true' EXIT
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS http://127.0.0.1:5174/dashboard -o /tmp/control-ui-ci.html; then
+              break
+            fi
+            sleep 1
+          done
+          grep -q 'id="root"' /tmp/control-ui-ci.html

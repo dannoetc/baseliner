@@ -17,5 +17,10 @@ ENV VITE_CONTROL_API_TOKENS=$VITE_CONTROL_API_TOKENS
 
 RUN npm run build
 
+FROM nginx:1.27-alpine
+
+COPY control-ui/docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+
 EXPOSE 5174
-CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "5174"]
+CMD ["nginx", "-g", "daemon off;"]
