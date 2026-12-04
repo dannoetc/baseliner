@@ -45,6 +45,11 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Verify the packaged 0.19.3 Windows agent offline behavior before publishing (`BUG-20261204-001`)
+  - Stop the broker while the tray is running; confirm status refreshes without repeated console windows and fallback launches stay bounded.
+  - Restore the broker, disconnect the remote server, and confirm the tray remains stable and reports offline status.
+  - Record the installer and payload hashes, verification evidence, and final bug status in `BUGS.md`.
+
 - [ ] Extend tenant release/sync coverage to `agent-rollout-worker`
   - Scope:
     - Update the control-plane tenant release/sync path so `agent-rollout-worker` is updated alongside `api`, `ui`, and `integration-worker`.
