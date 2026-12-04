@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -236,7 +237,7 @@ def test_generic_transition_carries_observed_before_and_after() -> None:
     before_result = {"value": 0, "compliant": False}
     after_result = {"value": 1, "compliant": True}
 
-    item = {
+    item: dict[str, Any] = {
         "resource_type": "windows.registry.value",
         "resource_id": "reg-audit",
         "ordinal": 1,
@@ -272,7 +273,7 @@ def test_winget_transition_carries_observed_before_and_after() -> None:
     detect_result = {"installed": False, "version": ""}
     validate_result = {"installed": True, "version": "1.0.0"}
 
-    item = {
+    item: dict[str, Any] = {
         "resource_type": "winget.package",
         "resource_id": "microsoft.teams",
         "ordinal": 1,

@@ -17,9 +17,8 @@ def _admin_devices_path(client) -> str:
     This prevents tests from hardcoding /api/v1 when the router
     may be mounted at / (or mounted with a different prefix).
     """
-    for r in getattr(client.app, "routes", []):
-        path = getattr(r, "path", None)
-        if isinstance(path, str) and path.endswith("/admin/devices"):
+    for path in client.app.openapi()["paths"]:
+        if path.endswith("/admin/devices"):
             return path
     raise AssertionError("admin/devices route not registered on the app")
 

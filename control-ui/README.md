@@ -2,6 +2,10 @@
 
 The Baseliner Control Plane UI provides operations/infrastructure administrators with tools to manage multi-tenant deployments, monitor health, provision resources, and maintain compliance.
 
+The production image builds the Vite assets in a Node stage and serves only the
+compiled files with nginx on port 5174. Test tooling and `node_modules` are not
+present in the serving image. Local development continues to use `npm run dev`.
+
 ## Design Philosophy
 
 **High-information-density + calm + confident.** The control plane is designed for operators who need to see a lot of data quickly, make informed decisions under pressure, and trust that the system state is transparent. The visual language prioritizes clarity over decoration: borders-only depth strategy, consistent spacing, muted technical aesthetic, and operator-centric workflows.

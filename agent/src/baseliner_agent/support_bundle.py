@@ -246,14 +246,14 @@ def _collect_tray_registry_diagnostic() -> dict[str, Any]:
     try:
         import winreg  # type: ignore
 
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
+        with winreg.OpenKey(  # type: ignore[attr-defined]
+            winreg.HKEY_LOCAL_MACHINE,  # type: ignore[attr-defined]
             r"Software\Microsoft\Windows\CurrentVersion\Run",
             0,
-            winreg.KEY_READ,
+            winreg.KEY_READ,  # type: ignore[attr-defined]
         ) as key:
             try:
-                val, _ = winreg.QueryValueEx(key, "BaselinerAgentTray")
+                val, _ = winreg.QueryValueEx(key, "BaselinerAgentTray")  # type: ignore[attr-defined]
                 diag["managed_startup_registered"] = True
                 diag["command"] = str(val)
             except OSError:
