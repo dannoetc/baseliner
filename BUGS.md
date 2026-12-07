@@ -51,6 +51,42 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20261207-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S1`
+- First seen: `2026-12-07` (replacement VPS ingress smoke)
+- Last updated: `2026-12-07`
+- Reported by: `engineering`
+- Owner: `engineering`
+- Area: `nginx tenant ingress upstream resolution`
+- Environment: VPS Docker nginx proxying to k3s NodePort
+
+#### Symptoms
+- HTTPS requests to tenant subdomains returned `502 Bad Gateway` although the k3s NodePort was reachable from the Docker host.
+- Nginx logged `host.docker.internal could not be resolved`.
+
+#### Reproduction
+1. Run the Linux Docker nginx image with `BASELINER_TENANT_UPSTREAM=host.docker.internal:31558` and the existing `resolver 127.0.0.11` directive.
+2. Request a tenant host through nginx.
+3. Observe the embedded Docker DNS resolver cannot resolve the host-gateway alias added to the container's `/etc/hosts`.
+
+#### Evidence
+- The nginx container could resolve the alias through `/etc/hosts`, and `curl` to the NodePort returned 200.
+- Nginx error logs showed failures only for dynamic resolution through `127.0.0.11`.
+
+#### Impact
+- Tenant traffic through the public HTTPS proxy fails on Linux Docker hosts.
+
+#### Root Cause
+- Nginx used a variable-based `proxy_pass`, forcing Docker DNS resolution for a host-gateway alias that is provided through `/etc/hosts`.
+
+#### Resolution
+- Render the tenant upstream directly in `proxy_pass` so nginx resolves the host-gateway alias using the container's system resolver.
+
+#### Verification
+- Pending rebuilding the nginx image and checking tenant HTTPS routes with the default host-gateway setting.
+
 ### BUG-20261207-001
 
 - Status: `fixed_pending_verify`
