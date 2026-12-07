@@ -51,6 +51,42 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20261207-001
+
+- Status: `fixed_pending_verify`
+- Severity: `S1`
+- First seen: `2026-12-07` (replacement VPS development tenant provisioning)
+- Last updated: `2026-12-07`
+- Reported by: `engineering`
+- Owner: `engineering`
+- Area: `server observability metrics shim`
+- Environment: development tenant `baseliner-dev`, image `baseliner-api:e4e0449e`
+
+#### Symptoms
+- The tenant API failed during startup and entered `CrashLoopBackOff`.
+- Startup raised `AttributeError: 'Gauge' object has no attribute 'set'` while initializing active admin log stream metrics.
+
+#### Reproduction
+1. Start the API with `server/src` before the installed `prometheus_client` package on `PYTHONPATH`.
+2. Initialize `LogTailStreamRegistry`, which calls `set_admin_log_streams_active`.
+3. Observe the in-repository Prometheus shim's `Gauge` class lacks the unlabeled `set()` method used by the production metrics module.
+
+#### Evidence
+- The deployed API's previous-container log contains the startup traceback from `services/log_streams.py` through `observability/metrics.py`.
+- The repository shim implements `.set()` only on labeled gauge samples.
+
+#### Impact
+- Every tenant API process using the log-stream registry crashes at startup.
+
+#### Root Cause
+- The lightweight in-repository `prometheus_client` shim did not implement the unlabeled Gauge API used by production code.
+
+#### Resolution
+- Added `Gauge.set()` for unlabeled metrics to the shim; labeled gauges continue to use `.labels(...).set()`.
+
+#### Verification
+- Pending rebuilding and rolling out a pinned API image to the development tenant, then checking API readiness and public health routes.
+
 ### BUG-20261204-002
 
 - Status: `in_progress`

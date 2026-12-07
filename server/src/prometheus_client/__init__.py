@@ -108,6 +108,11 @@ class Gauge:
         labels = tuple((ln, str(kwargs.get(ln, ""))) for ln in self.labelnames)
         return _GaugeLabeledSample(self.samples, labels)
 
+    def set(self, value: float) -> None:
+        if self.labelnames:
+            raise ValueError("Gauge.set() cannot be used with labeled metrics")
+        self.samples[()] = float(value)
+
 
 _METRICS: list[Counter | Histogram | Gauge] = []
 
