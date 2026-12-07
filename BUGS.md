@@ -51,78 +51,6 @@ Purpose:
 
 ## Open Bugs
 
-### BUG-20261207-002
-
-- Status: `fixed_pending_verify`
-- Severity: `S1`
-- First seen: `2026-12-07` (replacement VPS ingress smoke)
-- Last updated: `2026-12-07`
-- Reported by: `engineering`
-- Owner: `engineering`
-- Area: `nginx tenant ingress upstream resolution`
-- Environment: VPS Docker nginx proxying to k3s NodePort
-
-#### Symptoms
-- HTTPS requests to tenant subdomains returned `502 Bad Gateway` although the k3s NodePort was reachable from the Docker host.
-- Nginx logged `host.docker.internal could not be resolved`.
-
-#### Reproduction
-1. Run the Linux Docker nginx image with `BASELINER_TENANT_UPSTREAM=host.docker.internal:31558` and the existing `resolver 127.0.0.11` directive.
-2. Request a tenant host through nginx.
-3. Observe the embedded Docker DNS resolver cannot resolve the host-gateway alias added to the container's `/etc/hosts`.
-
-#### Evidence
-- The nginx container could resolve the alias through `/etc/hosts`, and `curl` to the NodePort returned 200.
-- Nginx error logs showed failures only for dynamic resolution through `127.0.0.11`.
-
-#### Impact
-- Tenant traffic through the public HTTPS proxy fails on Linux Docker hosts.
-
-#### Root Cause
-- Nginx used a variable-based `proxy_pass`, forcing Docker DNS resolution for a host-gateway alias that is provided through `/etc/hosts`.
-
-#### Resolution
-- Render the tenant upstream directly in `proxy_pass` so nginx resolves the host-gateway alias using the container's system resolver.
-
-#### Verification
-- Pending rebuilding the nginx image and checking tenant HTTPS routes with the default host-gateway setting.
-
-### BUG-20261207-001
-
-- Status: `fixed_pending_verify`
-- Severity: `S1`
-- First seen: `2026-12-07` (replacement VPS development tenant provisioning)
-- Last updated: `2026-12-07`
-- Reported by: `engineering`
-- Owner: `engineering`
-- Area: `server observability metrics shim`
-- Environment: development tenant `baseliner-dev`, image `baseliner-api:e4e0449e`
-
-#### Symptoms
-- The tenant API failed during startup and entered `CrashLoopBackOff`.
-- Startup raised `AttributeError: 'Gauge' object has no attribute 'set'` while initializing active admin log stream metrics.
-
-#### Reproduction
-1. Start the API with `server/src` before the installed `prometheus_client` package on `PYTHONPATH`.
-2. Initialize `LogTailStreamRegistry`, which calls `set_admin_log_streams_active`.
-3. Observe the in-repository Prometheus shim's `Gauge` class lacks the unlabeled `set()` method used by the production metrics module.
-
-#### Evidence
-- The deployed API's previous-container log contains the startup traceback from `services/log_streams.py` through `observability/metrics.py`.
-- The repository shim implements `.set()` only on labeled gauge samples.
-
-#### Impact
-- Every tenant API process using the log-stream registry crashes at startup.
-
-#### Root Cause
-- The lightweight in-repository `prometheus_client` shim did not implement the unlabeled Gauge API used by production code.
-
-#### Resolution
-- Added `Gauge.set()` for unlabeled metrics to the shim; labeled gauges continue to use `.labels(...).set()`.
-
-#### Verification
-- Pending rebuilding and rolling out a pinned API image to the development tenant, then checking API readiness and public health routes.
-
 ### BUG-20261204-002
 
 - Status: `in_progress`
@@ -4758,6 +4686,44 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20261207-001
+
+- Status: `resolved`
+- Severity: `S1`
+- First seen: `2026-12-07` (replacement VPS development tenant provisioning)
+- Last updated: `2026-12-07`
+- Area: `server observability metrics shim`
+- Environment: development tenant `baseliner-dev`, API image `baseliner-api:32f19d46`
+
+#### Symptoms and root cause
+- Tenant API startup raised `AttributeError: 'Gauge' object has no attribute 'set'` while initializing active admin log stream metrics. The in-repository Prometheus shim only implemented `.set()` on labeled gauge samples.
+
+#### Resolution
+- Added unlabeled `Gauge.set()` support to `server/src/prometheus_client/__init__.py` in commit `32f19d46`.
+
+#### Verification
+- Built and loaded `baseliner-api:32f19d46`, completed the tenant DB migrations, and observed the API pod `1/1 Running`.
+- `https://api-dev.baseliner.online/healthz` and `/readyz` both returned HTTP 200.
+
+### BUG-20261207-002
+
+- Status: `resolved`
+- Severity: `S1`
+- First seen: `2026-12-07` (replacement VPS ingress smoke)
+- Last updated: `2026-12-07`
+- Area: `nginx tenant ingress upstream resolution`
+- Environment: VPS Docker nginx proxying to k3s NodePort
+
+#### Symptoms and root cause
+- Tenant HTTPS requests returned HTTP 502. Nginx's variable-based `proxy_pass` forced Docker DNS resolution for `host.docker.internal`, which is supplied through the container's `/etc/hosts` rather than Docker DNS.
+
+#### Resolution
+- Rendered the tenant upstream directly in `proxy_pass` in `deploy/nginx/templates/baseliner.conf.template`, allowing system resolution of the host-gateway alias. Commit: `ce78ae3b`.
+
+#### Verification
+- Rebuilt the nginx image and recreated the proxy with its default `host.docker.internal:31558` setting.
+- `https://api-dev.baseliner.online/healthz` and `/readyz` returned HTTP 200; `https://dev.baseliner.online/` returned HTTP 200.
 
 ### BUG-20260410-002
 

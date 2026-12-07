@@ -1,15 +1,16 @@
 version: 1
-last_updated_utc: "2026-03-26T17:56:00Z"
+last_updated_utc: "2026-12-07T23:55:00Z"
 owner: "engineering"
 purpose: "Machine-readable source of truth for environments, tenants, and verification paths."
 
 global:
-  repo_root: "/home/dn/baseliner"
+  repo_root: "/opt/baseliner/app"
   control_plane_host_role: "control-plane"
   notes:
     - "This host is a control-plane host, not a default tenant runtime."
-    - "This host also contains one dev instance (inst-783131dc)."
-    - "Another server hosts the other control plane."
+    - "The replacement VPS at 34.30.194.38 runs the control plane and the single dev tenant in k3s."
+    - "The attached 30 GiB disk hosts Docker and k3s containerd storage; the 9.7 GiB root disk holds the OS."
+    - "The former DB Check tenant (inst-783131dc) was on the lost environment and is not present on the replacement VPS."
     - "Prefer releasing tenant updates through control-plane or k3s deployment workflows."
     - "Public /feed/ traffic is served by baseliner-nginx-1 as a reverse proxy to storage.googleapis.com/baseliner_bucket-1/feed/."
     - "Public /agent/ traffic is still served from the canonical host bind mount /opt/baseliner/feed-data/agent."
@@ -17,6 +18,41 @@ global:
     - "Control-plane compose containers run as uid/gid 10001; any host kubeconfig path mounted into those containers must be readable by that uid/gid or use a readable shadow copy."
 
 environments:
+  replacement_vps:
+    role: "control-plane-and-dev-tenant-host"
+    host: "34.30.194.38"
+    operating_system: "Debian 13"
+    node_name: "instance-20261128-224701"
+    attached_storage: "/opt/baseliner"
+    source_commit: "ce78ae3b"
+    urls:
+      control_ui: "https://baseliner.online"
+      control_api_base: "https://baseliner.online/api"
+      tenant_ui: "https://dev.baseliner.online"
+      tenant_api: "https://api-dev.baseliner.online"
+      identity: "https://keycloak.baseliner.online/realms/baseliner-control"
+    deployment:
+      control_plane: "Docker Compose"
+      tenant_runtime: "k3s"
+      tenant_namespace: "baseliner-dev"
+      tenant_database: "baseliner_dev"
+      tenant_api_image: "baseliner-api:32f19d46"
+      tenant_ui_image: "baseliner-ui:e4e0449e"
+      nginx_tenant_upstream: "host.docker.internal:31558"
+      local_tenant_services: "stopped"
+    verification:
+      control_ui: "HTTP 200"
+      control_api_health: "HTTP 200"
+      tenant_api_health_and_readiness: "HTTP 200"
+      tenant_ui_root: "HTTP 200"
+      provisioning_job: "job-e2787f367c succeeded"
+    auth:
+      control_admin_key_env: "CONTROL_ADMIN_KEY"
+      tenant_admin_secret: "k8s secret baseliner-dev-env -> BASELINER_ADMIN_KEY"
+    notes:
+      - "The laptop agent remains unenrolled; local BaselinerAgent service is stopped and disabled."
+      - "Agent 0.19.3 Windows bundle was built locally; hashes and installation blocker are recorded in docs/status/rebuild-prep-2026-12-04.md."
+
   local_control_plane:
     role: "control-plane"
     urls:
@@ -35,6 +71,7 @@ environments:
 
 instances:
   dbcheck1771548489:
+    status: "historical; previous VPS lost"
     instance_id: "inst-783131dc"
     environment: "prod"
     role: "tenant-validation"
