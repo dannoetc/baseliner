@@ -37,8 +37,7 @@ services:
       dockerfile: control-ui/Dockerfile
       args:
         VITE_CONTROL_API_ENABLED: ${VITE_CONTROL_API_ENABLED:-true}
-        VITE_CONTROL_API_BASE_URL: ${VITE_CONTROL_API_BASE_URL:-https://${BASELINER_DOMAIN}}
-        VITE_CONTROL_API_KEY: ${VITE_CONTROL_API_KEY:-}
+        VITE_CONTROL_API_BASE_URL: ${VITE_CONTROL_API_BASE_URL:-/api}
         VITE_CONTROL_API_TOKENS: ${VITE_CONTROL_API_TOKENS:-false}
     image: baseliner-control-ui:${IMAGE_TAG:-main}
     restart: unless-stopped

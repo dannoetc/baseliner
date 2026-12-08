@@ -71,11 +71,11 @@ Vite serves the UI at `http://localhost:5173`.
 ```bash
 cd control-ui
 npm install
-VITE_CONTROL_API_ENABLED=true \
-VITE_CONTROL_API_BASE_URL=http://localhost:8100 \
-VITE_CONTROL_API_KEY=change-me-control \
 npm run dev
 ```
+
+This previews the control UI with sample data. To connect it to a live API and sign
+in with Keycloak, follow the [Control Plane UI setup](../../control-plane/README.md#ui-integration).
 
 ## Agent development (Windows)
 

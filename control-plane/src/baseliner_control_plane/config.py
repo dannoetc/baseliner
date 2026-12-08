@@ -87,9 +87,10 @@ def load_settings() -> Settings:
     oidc_issuer = os.getenv(
         "CONTROL_OIDC_ISSUER", f"https://{keycloak_domain}/realms/baseliner-control"
     ).strip()
-    oidc_discovery_url = os.getenv(
-        "CONTROL_OIDC_DISCOVERY_URL", f"{oidc_issuer}/.well-known/openid-configuration"
-    ).strip()
+    oidc_discovery_url = (
+        os.getenv("CONTROL_OIDC_DISCOVERY_URL", "").strip()
+        or f"{oidc_issuer.rstrip('/')}/.well-known/openid-configuration"
+    )
     control_ui_domain = os.getenv("BASELINER_UI_DOMAIN", "baseliner.online").strip()
     oidc_redirect_uri = os.getenv(
         "CONTROL_OIDC_REDIRECT_URI", f"https://{control_ui_domain}/api/auth/callback"

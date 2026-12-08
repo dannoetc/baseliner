@@ -9,8 +9,7 @@ export default defineConfig({
     headless: true,
   },
   webServer: {
-    command:
-      'VITE_CONTROL_API_ENABLED=true VITE_CONTROL_API_BASE_URL=/api npm run preview -- --host 127.0.0.1 --port 5174',
+    command: 'npm run preview -- --host 127.0.0.1 --port 5174',
     url: 'http://127.0.0.1:5174',
     reuseExistingServer: false,
     timeout: 180_000,

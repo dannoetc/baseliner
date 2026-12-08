@@ -32,6 +32,27 @@ def test_load_settings_reads_feed_private_key_from_file(
     assert settings.control_feed_private_key == "feed-private-key"
 
 
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        (None, "https://id.example.test/realms/control/.well-known/openid-configuration"),
+        ("", "https://id.example.test/realms/control/.well-known/openid-configuration"),
+        (" ", "https://id.example.test/realms/control/.well-known/openid-configuration"),
+        ("https://id.example.test/discovery", "https://id.example.test/discovery"),
+    ],
+)
+def test_oidc_discovery_url_respects_nonblank_override(
+    monkeypatch: pytest.MonkeyPatch, override: str | None, expected: str
+) -> None:
+    monkeypatch.setenv("CONTROL_OIDC_ISSUER", "https://id.example.test/realms/control")
+    if override is None:
+        monkeypatch.delenv("CONTROL_OIDC_DISCOVERY_URL", raising=False)
+    else:
+        monkeypatch.setenv("CONTROL_OIDC_DISCOVERY_URL", override)
+
+    assert load_settings().control_oidc_discovery_url == expected
+
+
 def test_load_settings_rejects_secret_env_and_file_both_set(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:

@@ -325,6 +325,17 @@ async function mockApi(page: Parameters<typeof test>[0]['page']) {
   })
 }
 
+test('prompts for sign-in when the session API rejects the browser', async ({ page }) => {
+  await page.route('**/api/auth/me', async (route) => {
+    expect(route.request().headers()['x-control-admin-key']).toBeUndefined()
+    await route.fulfill({ status: 401, json: { detail: 'unauthorized' } })
+  })
+
+  await page.goto('/dashboard')
+  await expect(page.getByRole('button', { name: 'Sign in with Keycloak' })).toBeVisible()
+  await expect(page.getByText('Operations overview')).toHaveCount(0)
+})
+
 test('renders redesigned shell and node/job detail pane interactions', async ({ page }) => {
   await mockApi(page)
 

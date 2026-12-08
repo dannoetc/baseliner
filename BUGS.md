@@ -4687,6 +4687,30 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20261207-003
+
+- Status: `resolved`
+- Severity: `S1`
+- First seen: `2026-12-07` (replacement VPS)
+- Area: Control Plane browser authentication
+
+#### Symptoms and impact
+- A new browser could open the authenticated console without signing in. The deployed UI sent the provider admin key on its API requests, granting provider privileges to anyone who loaded the bundle.
+- The Keycloak sign-in endpoint also returned HTTP 500 when Compose passed a blank discovery URL.
+
+#### Reproduction and evidence
+- The affected deployment supplied a nonempty `VITE_CONTROL_API_KEY` to the UI build. The deployed JavaScript contained the same value as the server's admin credential.
+- Control Plane logs showed that OIDC discovery attempted to fetch an empty URL when `CONTROL_OIDC_DISCOVERY_URL` was blank.
+
+#### Resolution
+- Rotated the provider admin and session signing secrets, recreated the Control Plane and its node agent, and rebuilt the UI with the browser key removed from the deployment configuration.
+- Removed browser admin key support from the UI and its build. The browser uses a session cookie. A blank OIDC discovery override now falls back to the issuer's discovery URL.
+
+#### Verification
+- The retired key differs from the active key and is absent from the running UI bundle. The development tenant uses separate admin and signing credentials.
+- Anonymous requests to `/api/auth/me` and `/api/instances` return HTTP 401. A fresh browser shows the console's sign-in screen and reaches the Keycloak login form.
+- The focused Control Plane settings suite passes, including unset, empty, whitespace-only, and explicit discovery overrides.
+
 ### BUG-20261207-001
 
 - Status: `resolved`

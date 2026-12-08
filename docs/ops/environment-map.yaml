@@ -48,6 +48,7 @@ environments:
       provisioning_job: "job-e2787f367c succeeded"
     auth:
       control_admin_key_env: "CONTROL_ADMIN_KEY"
+      control_browser_login: "Keycloak OIDC and a Control Plane session cookie"
       tenant_admin_secret: "k8s secret baseliner-dev-env -> BASELINER_ADMIN_KEY"
     notes:
       - "The laptop agent remains unenrolled; local BaselinerAgent service is stopped and disabled."

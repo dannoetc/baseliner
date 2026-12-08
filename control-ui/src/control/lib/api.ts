@@ -744,7 +744,6 @@ const CONTROL_API_BASE_URL =
   import.meta.env.VITE_CONTROL_API_BASE_URL?.toString().replace(/\/$/, '') ?? ''
 const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
 const API_TOKEN_FEATURE = import.meta.env.VITE_CONTROL_API_TOKENS === 'true'
-const CONTROL_API_KEY = import.meta.env.VITE_CONTROL_API_KEY?.toString().trim() ?? ''
 
 function normalizeEnvironment(value: string): ControlEnvironment {
   const normalized = value.trim().toLowerCase()
@@ -797,13 +796,9 @@ function parseApiErrorMessage(raw: string): string {
 }
 
 async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (CONTROL_API_KEY.length > 0) {
-    headers['X-Control-Admin-Key'] = CONTROL_API_KEY
-  }
   const response = await fetch(`${CONTROL_API_BASE_URL}${path}`, {
     credentials: 'include',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     ...options,
   })
   if (!response.ok) {

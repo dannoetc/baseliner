@@ -224,11 +224,15 @@ Node list/detail responses expose:
 
 ## UI integration
 
-Run `control-ui` with:
+For a local UI preview with sample data, run `npm run dev` in `control-ui`.
+To connect to a live Control Plane configured for Keycloak, use:
 
 ```bash
 VITE_CONTROL_API_ENABLED=true \
 VITE_CONTROL_API_BASE_URL=http://localhost:8100 \
-VITE_CONTROL_API_KEY=change-me-control \
 npm run dev
 ```
+
+Set the Control Plane's CORS origin and Keycloak callback to match your development
+URLs. The browser signs in with Keycloak and uses the Control Plane session
+cookie. Keep `CONTROL_ADMIN_KEY` on trusted servers or in CLI environments.
