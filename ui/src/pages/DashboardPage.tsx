@@ -218,10 +218,10 @@ function ArcMeter({
           paddingTop: 54,
         }}
       >
-        <Text fw={900} fz={28} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fw={900} fz={28} lh={1} c="gray.9" style={{ letterSpacing: '-0.5px', fontFamily: 'var(--mantine-font-family)' }}>
           {label}
         </Text>
-        <Text fz={9} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fz={9} fw={800} c="gray.6" tt="uppercase" style={{ letterSpacing: '1px', fontFamily: 'var(--mantine-font-family)' }}>
           {subLabel}
         </Text>
       </Stack>
@@ -499,7 +499,7 @@ function EqualizerRibbon({
   return (
     <Box className={classes.commandDock}>
       <Group justify="space-between" mb={6} px="xs">
-        <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
+        <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'var(--mantine-font-family)' }}>
           Activity Command Dock
         </Text>
       </Group>
@@ -518,8 +518,8 @@ function EqualizerRibbon({
               key={run.id}
               label={
                 <Stack gap={0}>
-                  <Text fw={900} fz="xs" style={{ fontFamily: 'IBM Plex Sans' }}>{finalHost}</Text>
-                  <Text fz={10} style={{ fontFamily: 'IBM Plex Sans' }}>
+                  <Text fw={900} fz="xs" style={{ fontFamily: 'var(--mantine-font-family)' }}>{finalHost}</Text>
+                  <Text fz={10} style={{ fontFamily: 'var(--mantine-font-family)' }}>
                     {run.date} // {run.time} • {run.duration}
                   </Text>
                 </Stack>
@@ -564,7 +564,7 @@ function SeverityBadge({ severity }: { severity: Severity }) {
     size: 'md' as const,
     styles: {
       root: { minHeight: rem(20), paddingInline: rem(8), borderRadius: rem(999) },
-      label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.1), fontFamily: 'IBM Plex Sans' },
+      label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.1), fontFamily: 'var(--mantine-font-family)' },
     },
   }
 
@@ -580,7 +580,7 @@ function PriorityScorePill({ score, compact = false }: { score: number; compact?
       variant="light"
       color={color}
       className={`${classes.priorityScorePill} ${compact ? classes.priorityScorePillCompact : ''}`}
-      style={{ fontFamily: 'IBM Plex Sans' }}
+      style={{ fontFamily: 'var(--mantine-font-family)' }}
     >
       Score {score}
     </Badge>
@@ -823,7 +823,7 @@ export default function DashboardPage() {
 
             <Box style={{ flex: 1, maxWidth: 520, marginInline: 40 }} className={classes.headerWaveMobile}>
               <Group justify="space-between" mb={6}>
-                <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
+                <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'var(--mantine-font-family)' }}>
                   Fleet Activity Wave
                 </Text>
                 <Badge 
@@ -840,13 +840,13 @@ export default function DashboardPage() {
             </Box>
 
             <Stack gap={2} align="flex-end" style={{ minWidth: 180 }} className={classes.statusStackMobile}>
-              <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'IBM Plex Sans' }}>
+              <Text fz={10} fw={900} c="gray.6" tt="uppercase" style={{ letterSpacing: '1.5px', fontFamily: 'var(--mantine-font-family)' }}>
                 Operational Status
               </Text>
-              <Text fz={40} fw={900} lh={1} c={statusColor} style={{ letterSpacing: '-1.5px', fontFamily: 'IBM Plex Sans' }}>
+              <Text fz={40} fw={900} lh={1} c={statusColor} style={{ letterSpacing: '-1.5px', fontFamily: 'var(--mantine-font-family)' }}>
                 {fleetStatus}
               </Text>
-              <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'IBM Plex Sans' }}>
+              <Text fz={12} fw={800} c="gray.6" mt={4} style={{ fontFamily: 'var(--mantine-font-family)' }}>
                 {deviceHealthSummary.healthy}{' '}
                 <span className={classes.healthyText}>Healthy</span>{' '}
                 Endpoint{deviceHealthSummary.healthy === 1 ? '' : 's'}
@@ -865,7 +865,7 @@ export default function DashboardPage() {
         >
           <Group justify="space-between" mb="md">
             <Stack gap={2}>
-              <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Triage Stream</Text>
+              <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'var(--mantine-font-family)' }}>Triage Stream</Text>
             </Stack>
             <Button
               component={Link}
@@ -883,7 +883,7 @@ export default function DashboardPage() {
             {triageItems.length === 0 ? (
               <Box py={60} ta="center">
                 <IconShieldCheck size={48} color="var(--mantine-color-olive-2)" stroke={1.5} />
-                <Text size="sm" c="dimmed" mt="md" fw={700} style={{ fontFamily: 'IBM Plex Sans' }}>Fleet state is nominal.</Text>
+                <Text size="sm" c="dimmed" mt="md" fw={700} style={{ fontFamily: 'var(--mantine-font-family)' }}>Fleet state is nominal.</Text>
               </Box>
             ) : (
               triageItems.slice(0, 5).map((item) => (
@@ -898,9 +898,9 @@ export default function DashboardPage() {
                     <Stack gap={4} style={{ minWidth: 0 }}>
                       <Group gap="xs" wrap="nowrap">
                         <SeverityBadge severity={item.severity} />
-                        <Text fw={800} fz="sm" truncate style={{ fontFamily: 'IBM Plex Sans' }}>{item.title}</Text>
+                        <Text fw={800} fz="sm" truncate style={{ fontFamily: 'var(--mantine-font-family)' }}>{item.title}</Text>
                       </Group>
-                      <Text fz={11} c="gray.7" truncate fw={600} style={{ fontFamily: 'IBM Plex Sans' }}>{item.detail}</Text>
+                      <Text fz={11} c="gray.7" truncate fw={600} style={{ fontFamily: 'var(--mantine-font-family)' }}>{item.detail}</Text>
                     </Stack>
                     <PriorityScorePill score={item.priority_score} compact />
                   </Group>
@@ -919,7 +919,7 @@ export default function DashboardPage() {
           >
             <Group justify="space-between" mb="md">
               <Stack gap={2}>
-                <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>Operational Pulse</Text>
+                <Text fw={900} fz="xl" style={{ letterSpacing: '-0.5px', fontFamily: 'var(--mantine-font-family)' }}>Operational Pulse</Text>
               </Stack>
               <Select
                 size="xs"
@@ -951,7 +951,7 @@ export default function DashboardPage() {
             className={`${classes.glassCard} ${classes.auraBox} ${classes.pulseAura}`}
           >
             <Group justify="space-between" mb="md">
-              <Text fw={900} fz="lg" style={{ letterSpacing: '-0.5px', fontFamily: 'IBM Plex Sans' }}>System Assets</Text>
+              <Text fw={900} fz="lg" style={{ letterSpacing: '-0.5px', fontFamily: 'var(--mantine-font-family)' }}>System Assets</Text>
               <Button component={Link} to="/devices" size="xs" variant="subtle" color="olive">
                 View Fleet
               </Button>
@@ -962,8 +962,8 @@ export default function DashboardPage() {
                 <Group gap="md">
                   <IconDeviceDesktop size={24} color="var(--mantine-color-olive-6)" stroke={2.5} />
                   <Stack gap={0}>
-                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px', fontFamily: 'IBM Plex Sans' }}>{deviceHealthSummary.total}</Text>
-                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px', fontFamily: 'IBM Plex Sans' }}>Endpoints</Text>
+                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px', fontFamily: 'var(--mantine-font-family)' }}>{deviceHealthSummary.total}</Text>
+                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px', fontFamily: 'var(--mantine-font-family)' }}>Endpoints</Text>
                   </Stack>
                 </Group>
               </Box>
@@ -971,8 +971,8 @@ export default function DashboardPage() {
                 <Group gap="md">
                   <IconActivity size={24} color="var(--mantine-color-olive-6)" stroke={2.5} />
                   <Stack gap={0}>
-                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px', fontFamily: 'IBM Plex Sans' }}>{runs.length}</Text>
-                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px', fontFamily: 'IBM Plex Sans' }}>Total Runs</Text>
+                    <Text fw={900} fz="24" lh={1.1} style={{ letterSpacing: '-1px', fontFamily: 'var(--mantine-font-family)' }}>{runs.length}</Text>
+                    <Text fz={10} c="gray.6" fw={800} tt="uppercase" style={{ letterSpacing: '0.5px', fontFamily: 'var(--mantine-font-family)' }}>Total Runs</Text>
                   </Stack>
                 </Group>
               </Box>

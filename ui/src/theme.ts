@@ -30,7 +30,7 @@ export const semanticColors = {
 
 export const theme = createTheme({
   primaryColor: 'olive',
-  primaryShade: 6,
+  primaryShade: 7,
 
   fontFamily:
     'IBM Plex Sans, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif',
@@ -123,6 +123,21 @@ export const theme = createTheme({
   defaultRadius: 'md',
 
   components: {
+    Modal: {
+      defaultProps: { radius: 'md' },
+      styles: {
+        content: { border: '1px solid var(--bl-border-soft)' },
+        header: { borderBottom: '1px solid var(--bl-border-soft)' },
+        title: { fontWeight: 700 },
+        body: { paddingTop: 'var(--mantine-spacing-md)' },
+      },
+    },
+    Drawer: {
+      styles: {
+        header: { borderBottom: '1px solid var(--bl-border-soft)' },
+        title: { fontWeight: 700 },
+      },
+    },
     Card: {
       defaultProps: {
         withBorder: true,
@@ -209,6 +224,7 @@ export const theme = createTheme({
         verticalSpacing: 'sm',
       },
       styles: {
+        thead: { background: 'var(--bl-surface-inset)' },
         th: {
           fontSize: rem(13),
           fontWeight: 700,

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Alert, Badge, Button, Card, Group, Modal, SimpleGrid, Stack, Text } from '@mantine/core'
+import { Alert, Badge, Button, Card, Grid, Group, Modal, Stack, Text } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import TenantKeysPanel from '../../components/admin/TenantKeysPanel'
 import TenantManageModal from '../../components/admin/TenantManageModal'
@@ -53,8 +53,9 @@ export default function OpsAccessPage() {
 
   return (
     <>
-      <SimpleGrid cols={{ base: 1, lg: 12 }} spacing="md">
-        <Stack gap="md" style={{ gridColumn: 'span 8' }}>
+      <Grid gutter="md">
+        <Grid.Col span={{ base: 12, lg: 8 }}>
+          <Stack gap="md">
           <Card withBorder>
             <Group justify="space-between">
               <Stack gap={0}>
@@ -70,9 +71,11 @@ export default function OpsAccessPage() {
           </Card>
 
           <TenantKeysPanel tenantId={selectedTenantId} />
-        </Stack>
+          </Stack>
+        </Grid.Col>
 
-        <Stack gap="md" style={{ gridColumn: 'span 4' }}>
+        <Grid.Col span={{ base: 12, lg: 4 }}>
+          <Stack gap="md">
           <Card withBorder>
             <Text size="xs" c="dimmed" tt="uppercase" fw={700}>Access posture</Text>
             <Group justify="space-between" mt="xs">
@@ -81,15 +84,15 @@ export default function OpsAccessPage() {
             </Group>
             <Group justify="space-between" mt={6}>
               <Text size="sm">Active admin keys</Text>
-              <Badge color={activeAdminKeys > 0 ? 'green' : 'yellow'} variant="light">{activeAdminKeys}</Badge>
+              <Badge color={activeAdminKeys > 0 ? 'olive' : 'orange'} variant="light">{activeAdminKeys}</Badge>
             </Group>
             <Group justify="space-between" mt={6}>
               <Text size="sm">Active service keys</Text>
-              <Badge color={activeServiceKeys > 0 ? 'green' : 'yellow'} variant="light">{activeServiceKeys}</Badge>
+              <Badge color={activeServiceKeys > 0 ? 'olive' : 'orange'} variant="light">{activeServiceKeys}</Badge>
             </Group>
             <Group justify="space-between" mt={6}>
               <Text size="sm">Tenant OIDC</Text>
-              <Badge color={oidcEnabled ? 'green' : 'gray'} variant="light">{oidcEnabled ? 'enabled' : 'disabled'}</Badge>
+              <Badge color={oidcEnabled ? 'olive' : 'gray'} variant="light">{oidcEnabled ? 'enabled' : 'disabled'}</Badge>
             </Group>
           </Card>
 
@@ -101,8 +104,9 @@ export default function OpsAccessPage() {
               <Text size="sm">3. Enable tenant OIDC after identity provider validation.</Text>
             </Stack>
           </Card>
-        </Stack>
-      </SimpleGrid>
+          </Stack>
+        </Grid.Col>
+      </Grid>
 
       <Modal opened={manageOpen} onClose={() => setManageOpen(false)} size="xl" title="Tenant membership and OIDC" centered>
         <TenantManageModal tenantId={selectedTenantId} tenant={isSuperadmin ? selectedTenant : null} />

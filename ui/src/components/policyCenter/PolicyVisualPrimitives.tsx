@@ -36,7 +36,7 @@ export function PolicyPanel({
       {title || subtitle || actions ? (
         <Group justify="space-between" align="flex-start" wrap="wrap" className={classes.panelHeader}>
           <Stack gap={2}>
-            {title ? <Text fw={700} className={classes.panelTitle}>{title}</Text> : null}
+            {title ? <Text component="div" fw={700} className={classes.panelTitle}>{title}</Text> : null}
             {subtitle ? <Text size="sm" className={classes.panelSubtitle}>{subtitle}</Text> : null}
           </Stack>
           {actions}

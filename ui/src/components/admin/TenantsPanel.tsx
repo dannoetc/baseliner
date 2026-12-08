@@ -59,22 +59,24 @@ export default function TenantsPanel({
           <Text c="dimmed">{tenants.length} total</Text>
         </Group>
 
-        <Table striped highlightOnHover withTableBorder withColumnBorders>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>ID</Table.Th>
-              <Table.Th>Created</Table.Th>
-              <Table.Th>Active</Table.Th>
-              <Table.Th></Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {tenants.map((t) => (
-              <TenantRow key={t.id} tenant={t} onManage={onManage} onSelect={onSelect} onTenantsChanged={onTenantsChanged} />
-            ))}
-          </Table.Tbody>
-        </Table>
+        <Table.ScrollContainer minWidth={580} type="native">
+          <Table striped highlightOnHover withTableBorder>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Name</Table.Th>
+                <Table.Th>ID</Table.Th>
+                <Table.Th>Created</Table.Th>
+                <Table.Th>Active</Table.Th>
+                <Table.Th></Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {tenants.map((t) => (
+                <TenantRow key={t.id} tenant={t} onManage={onManage} onSelect={onSelect} onTenantsChanged={onTenantsChanged} />
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
       </Paper>
     </Stack>
   );

@@ -1,7 +1,8 @@
-import { Tabs } from '@mantine/core'
+import { Card, Tabs, Title } from '@mantine/core'
 import { useLocation, useNavigate } from 'react-router-dom'
 import ScriptLibraryPage from './ScriptLibraryPage'
 import SoftwareLibraryPage from './SoftwareLibraryPage'
+import workspace from '../styles/workspaceChrome.module.css'
 
 type LibraryTab = 'software' | 'scripts'
 
@@ -25,10 +26,13 @@ export default function LibraryCenterPage() {
 
   return (
     <Tabs value={tab} onChange={handleTabChange} keepMounted={false}>
-      <Tabs.List>
-        <Tabs.Tab value="software">Software</Tabs.Tab>
-        <Tabs.Tab value="scripts">Scripts</Tabs.Tab>
-      </Tabs.List>
+      <Card className={workspace.heroCard} padding="lg">
+        <Title order={1} className={workspace.pageTitle} mb="sm">Library</Title>
+        <Tabs.List>
+          <Tabs.Tab value="software">Software</Tabs.Tab>
+          <Tabs.Tab value="scripts">Scripts</Tabs.Tab>
+        </Tabs.List>
+      </Card>
 
       <Tabs.Panel value="software" pt="md">
         <SoftwareLibraryPage />

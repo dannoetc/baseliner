@@ -1,16 +1,13 @@
 .pageWrap {
-  --reports-shell-bg: var(--mantine-color-gray-0);
-  --reports-shell-border: rgba(81, 87, 81, 0.12);
-  --reports-panel-bg: var(--mantine-color-white);
-  --reports-panel-border: rgba(81, 87, 81, 0.1);
-  --reports-row-hover: rgba(116, 129, 92, 0.06);
-  --reports-row-active: rgba(116, 129, 92, 0.12);
-  --reports-muted: var(--mantine-color-gray-7);
+  --reports-panel-bg: var(--bl-surface-card);
+  --reports-panel-border: var(--bl-border-soft);
+  --reports-row-hover: var(--bl-surface-hover);
+  --reports-row-active: var(--bl-surface-selected);
+  --reports-muted: var(--bl-text-secondary);
 }
 
 .heroCard {
-  border-color: var(--reports-shell-border) !important;
-  background: var(--reports-shell-bg);
+  composes: heroCard from '../styles/workspaceChrome.module.css';
 }
 
 .heroEyebrow {

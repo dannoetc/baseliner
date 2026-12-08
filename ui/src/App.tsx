@@ -56,8 +56,7 @@ export default function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="incident-center" element={<IncidentCenterPage />} />
-          <Route path="devices" element={<DevicesPage />} />
-          <Route path="devices/:deviceId" element={<DevicesPage />} />
+          <Route path="devices/:deviceId?" element={<DevicesPage />} />
           <Route path="policies" element={<PolicyCenterPage />} />
           <Route path="policy-center" element={<Navigate to="/policies" replace />} />
           <Route path="policies/:policyId" element={<PolicyDetailPage />} />

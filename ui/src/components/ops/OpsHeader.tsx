@@ -1,6 +1,7 @@
-import { Badge, Box, Code, Group, Select, Stack, Text, Title } from '@mantine/core'
+import { Badge, Card, Code, Group, Select, Stack, Text, Title } from '@mantine/core'
 import { useLocation } from 'react-router-dom'
 import { useOpsContext } from '../../features/ops/context'
+import workspace from '../../styles/workspaceChrome.module.css'
 
 const TITLES: Record<string, { title: string; description: string }> = {
   '/ops': { title: 'Ops Control Plane', description: 'Cross-tenant operations, workflow configuration, and control-plane administration.' },
@@ -35,10 +36,10 @@ export default function OpsHeader() {
     adminIdentity.length > 18 ? `${adminIdentity.slice(0, 8)}…${adminIdentity.slice(-6)}` : adminIdentity
 
   return (
-    <Box>
-      <Group justify="space-between" align="flex-start" wrap="wrap" mb="sm">
+    <Card className={workspace.heroCard} padding="lg">
+      <Group justify="space-between" align="flex-start">
         <Stack gap={2}>
-          <Title order={2}>{meta.title}</Title>
+          <Title order={1} className={workspace.pageTitle}>{meta.title}</Title>
           <Text c="dimmed">{meta.description}</Text>
           <Group gap="xs">
             <Badge variant="light" color={isSuperadmin ? 'olive' : 'gray'}>
@@ -57,10 +58,10 @@ export default function OpsHeader() {
           value={selectedTenantId}
           onChange={setSelectedTenantId}
           searchable
-          w={420}
+          w={{ base: '100%', sm: 360 }}
           disabled={tenantsQ.isLoading || tenantsQ.isError || !isSuperadmin}
         />
       </Group>
-    </Box>
+    </Card>
   )
 }

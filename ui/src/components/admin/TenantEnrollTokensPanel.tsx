@@ -102,7 +102,7 @@ export default function TenantEnrollTokensPanel({ tenantId }: { tenantId: string
             placeholder="Onboarding for vendor X"
             value={note}
             onChange={(e) => setNote(e.currentTarget.value)}
-            w={300}
+            w={{ base: '100%', sm: 300 }}
           />
           <NumberInput
             label="TTL (seconds)"
@@ -164,58 +164,60 @@ export default function TenantEnrollTokensPanel({ tenantId }: { tenantId: string
         </Alert>
       ) : (
         <Paper p="md" withBorder>
-          <Table striped highlightOnHover withTableBorder>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>ID</Table.Th>
-                <Table.Th>Kind</Table.Th>
-                <Table.Th>Uses</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Note</Table.Th>
-                <Table.Th>Created</Table.Th>
-                <Table.Th>Expires</Table.Th>
-                <Table.Th></Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {(tokensQ.data ?? []).map((t) => (
-                <Table.Tr key={t.id}>
-                  <Table.Td>
-                    <Code>{t.id}</Code>
-                  </Table.Td>
-                  <Table.Td>
-                    <Badge variant="light">{t.kind ?? "single"}</Badge>
-                  </Table.Td>
-                  <Table.Td>
-                    {t.kind === "bulk"
-                      ? `${t.uses_count ?? 0} / ${t.max_uses ?? "—"}`
-                      : t.uses_count ?? "—"}
-                  </Table.Td>
-                  <Table.Td>
-                    <Badge variant="light">{t.status}</Badge>
-                  </Table.Td>
-                  <Table.Td>{t.note ?? "—"}</Table.Td>
-                  <Table.Td>{formatDateTime(t.created_at)}</Table.Td>
-                  <Table.Td>{t.expires_at ? formatDateTime(t.expires_at) : "—"}</Table.Td>
-                  <Table.Td>
-                    <Group justify="flex-end">
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color="red"
-                        disabled={t.status !== "active" || revokeM.isPending}
-                        onClick={() => {
-                          setConfirmRevoke(t);
-                        }}
-                      >
-                        Revoke
-                      </Button>
-                    </Group>
-                  </Table.Td>
+          <Table.ScrollContainer minWidth={680} type="native">
+            <Table striped highlightOnHover withTableBorder>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>ID</Table.Th>
+                  <Table.Th>Kind</Table.Th>
+                  <Table.Th>Uses</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th>Note</Table.Th>
+                  <Table.Th>Created</Table.Th>
+                  <Table.Th>Expires</Table.Th>
+                  <Table.Th></Table.Th>
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+              </Table.Thead>
+              <Table.Tbody>
+                {(tokensQ.data ?? []).map((t) => (
+                  <Table.Tr key={t.id}>
+                    <Table.Td>
+                      <Code>{t.id}</Code>
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge variant="light">{t.kind ?? "single"}</Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      {t.kind === "bulk"
+                        ? `${t.uses_count ?? 0} / ${t.max_uses ?? "—"}`
+                        : t.uses_count ?? "—"}
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge variant="light">{t.status}</Badge>
+                    </Table.Td>
+                    <Table.Td>{t.note ?? "—"}</Table.Td>
+                    <Table.Td>{formatDateTime(t.created_at)}</Table.Td>
+                    <Table.Td>{t.expires_at ? formatDateTime(t.expires_at) : "—"}</Table.Td>
+                    <Table.Td>
+                      <Group justify="flex-end">
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="red"
+                          disabled={t.status !== "active" || revokeM.isPending}
+                          onClick={() => {
+                            setConfirmRevoke(t);
+                          }}
+                        >
+                          Revoke
+                        </Button>
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         </Paper>
       )}
 

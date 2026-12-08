@@ -1,9 +1,6 @@
 import {
-  Accordion,
-  ActionIcon,
   Alert,
   Anchor,
-  Badge,
   Box,
   Button,
   Card,
@@ -12,8 +9,7 @@ import {
   Group,
   Modal,
   NumberInput,
-  Paper,
-  ScrollArea,
+  Loader,
   Select,
   SegmentedControl,
   SimpleGrid,
@@ -22,34 +18,22 @@ import {
   Tabs,
   Text,
   TextInput,
-  Tooltip,
-  ThemeIcon,
   Title,
   Menu,
-  Drawer,
 } from "@mantine/core";
 import {
   IconChecklist,
-  IconClock,
-  IconAlertTriangle,
-  IconDotsVertical,
-  IconDeviceDesktop,
-  IconInfoCircle,
-  IconKey,
   IconPlus,
   IconRocket,
   IconSearch,
-  IconShieldCheck,
   IconStack2,
   IconX,
   IconActivity,
-  IconArrowUpRight,
-  IconCpu,
   IconChevronDown,
   IconUsers,
 } from "@tabler/icons-react";
-import { useDebouncedValue, useDisclosure } from "@mantine/hooks";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useDebouncedValue } from "@mantine/hooks";
+import { useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import * as adminApi from "../lib/adminApi";
@@ -66,21 +50,11 @@ import RunLibraryScriptModal from "../components/library/RunLibraryScriptModal";
 import QueryStateCard from "../components/states/QueryStateCard";
 import DynamicGroupList from "../components/dynamicGroups/DynamicGroupList";
 import DeviceDetailConsole from "../components/devices/DeviceDetailConsole";
-import {
-  complianceSignalMeta,
-  healthSignalMeta,
-  lifecycleSignalMeta,
-  runSignalMeta,
-} from "../lib/statusSignals";
+import StatusSignal from "../components/status/StatusSignal";
+import { healthSignalMeta, lifecycleSignalMeta, runSignalMeta } from "../lib/statusSignals";
+import { relativeTimeLabel } from "../lib/relativeTime";
+import workspace from "../styles/workspaceChrome.module.css";
 import classes from "./DevicesPage.module.css";
-import { Doughnut } from 'react-chartjs-2';
-import {
-  Chart as ChartJS,
-  ArcElement,
-  Tooltip as ChartTooltip,
-} from 'chart.js';
-
-ChartJS.register(ArcElement, ChartTooltip);
 
 type DeviceRow = {
   id: string;
@@ -93,7 +67,8 @@ type DeviceRow = {
   last_seen_at?: string | null;
   device_group_names?: string[];
   device_group_name?: string | null;
-  health?: any;
+  device_groups?: { name?: string | null }[];
+  health?: { status?: string | null; offline?: boolean } | null;
   last_run?: {
     status?: string | null;
     ended_at?: string | null;
@@ -213,71 +188,16 @@ export function buildDevicesQueryStateParams(
   return params;
 }
 
-const resolveCssColor = (name: string, fallback: string) => {
-  if (typeof window === 'undefined') return fallback;
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name);
-  return value ? value.trim() : fallback;
-};
-
-const microGaugePlugin = {
-  id: 'microGaugeInstruments',
-  afterDatasetDraw(chart: any) {
-    const { ctx, data } = chart;
-    if (!data.datasets || !data.datasets[0]) return;
-    const meta = chart.getDatasetMeta(0);
-    if (!meta || !meta.data || !meta.data[0]) return;
-    const { x: centerX, y: centerY, innerRadius, outerRadius } = meta.data[0];
-    const dataset = data.datasets[0];
-    const value = dataset.data[0];
-    const total = dataset.data[0] + dataset.data[1];
-    const needleColor = dataset.backgroundColor[0];
-
-    ctx.save();
-    const needleAngle = (value / total) * 240 + 150;
-    const needleRad = (needleAngle * Math.PI) / 180;
-    const xBase1 = centerX + Math.cos(needleRad - 0.08) * (innerRadius - 2);
-    const yBase1 = centerY + Math.sin(needleRad - 0.08) * (innerRadius - 2);
-    const xBase2 = centerX + Math.cos(needleRad + 0.08) * (innerRadius - 2);
-    const yBase2 = centerY + Math.sin(needleRad + 0.08) * (innerRadius - 2);
-    const xTip = centerX + Math.cos(needleRad) * (outerRadius + 3);
-    const yTip = centerY + Math.sin(needleRad) * (outerRadius + 3);
-
-    ctx.beginPath(); ctx.moveTo(xBase1, yBase1); ctx.lineTo(xBase2, yBase2); ctx.lineTo(xTip, yTip); ctx.closePath();
-    ctx.fillStyle = needleColor; ctx.fill(); ctx.restore();
-  }
-};
-
-function MicroGauge({ value, color = 'olive' }: { value: number, color?: string }) {
-  const arcColor = resolveCssColor(`--mantine-color-${color}-6`, '#6c8b3d');
-  const trackColor = resolveCssColor('--mantine-color-gray-2', '#e9ecef');
-  const data = {
-    datasets: [{
-      data: [value, 100 - value],
-      backgroundColor: [arcColor, trackColor],
-      borderWidth: 0, circumference: 240, rotation: 240, cutout: '75%',
-    }],
-  };
-  return (
-    <Box className={classes.microGaugeContainer}>
-      <Doughnut data={data} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }} plugins={[microGaugePlugin]} />
-    </Box>
-  );
+function isDeviceOffline(device: DeviceRow) {
+  return device.health?.offline === true || device.health?.status?.toLowerCase() === "offline";
 }
 
-function NeonStatusDot({ online }: { online: boolean }) {
-  return (
-    <div style={{ position: 'relative', width: 14, height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div className={online ? classes.neonLiveDot : classes.neonOfflineDot} />
-    </div>
-  );
+function deviceGroupNames(device: DeviceRow) {
+  const groups = device.device_groups?.flatMap(group => group.name ? [group.name] : []) ?? [];
+  if (groups.length) return groups;
+  if (device.device_group_names?.length) return device.device_group_names;
+  return device.device_group_name ? [device.device_group_name] : [];
 }
-
-const isDeviceOnline = (device: DeviceRow) => {
-  if (!device.last_seen_at) return false;
-  const lastSeen = new Date(device.last_seen_at).getTime();
-  const now = Date.now();
-  return (now - lastSeen) < (300 * 1000); // 5 mins
-};
 
 export default function DevicesPage() {
   const navigate = useNavigate();
@@ -296,9 +216,10 @@ export default function DevicesPage() {
   const [sortKey, setSortKey] = useState(initialState.sortKey);
   const [quickView, setQuickView] = useState(initialState.quickView);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(initialState.selectedDeviceId);
-
+  const selectedDeviceId = initialState.selectedDeviceId;
   const isConsoleOpen = !!routeDeviceId;
+  const listPosition = useRef<{ scrollY: number; link: HTMLAnchorElement } | null>(null);
+  const inspector = useRef<HTMLElement>(null);
 
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false);
   const [moveGroupOpen, setMoveGroupOpen] = useState(false);
@@ -326,8 +247,6 @@ export default function DevicesPage() {
   const [tokenGroupId, setTokenGroupId] = useState<string | null>(null);
   const [createdToken, setCreatedToken] = useState<any>(null);
 
-  const [hudOpened, { open: openHud, close: closeHud }] = useDisclosure(false);
-
   const qc = useQueryClient();
   const tenantId = loadSession()?.tenantId ?? "";
 
@@ -348,12 +267,11 @@ export default function DevicesPage() {
   const total = devicesQuery.data?.total ?? items.length;
   const visibleItems = useMemo(() => {
     if (quickView === "all") return items;
-    if (quickView === "needs-attention") return items.filter(d => (d.health?.status || '').toLowerCase() === "warn" || !isDeviceOnline(d) || (d.last_run?.status || '').toLowerCase() === "failed");
-    if (quickView === "offline") return items.filter(d => !isDeviceOnline(d));
-    return items.filter(d => !d.device_group_names?.length && !d.device_group_name);
+    if (quickView === "needs-attention") return items.filter(d => d.health?.status?.toLowerCase() === "warn" || isDeviceOffline(d) || d.last_run?.status?.toLowerCase() === "failed");
+    if (quickView === "offline") return items.filter(isDeviceOffline);
+    return items.filter(d => deviceGroupNames(d).length === 0);
   }, [items, quickView]);
 
-  const selectedDevice = useMemo(() => visibleItems.find(item => item.id === selectedDeviceId) ?? null, [visibleItems, selectedDeviceId]);
   const deviceGroups = (deviceGroupsQuery.data as any)?.items ?? [];
   const deviceGroupOptions = [{ value: "all", label: "All groups" }, ...deviceGroups.map((g: any) => ({ value: String(g.id), label: String(g.name ?? g.id) }))];
   const policyOptions = ((policiesQuery.data as any)?.items ?? []).map((p: any) => ({ value: String(p.id), label: String(p.name ?? p.id) }));
@@ -432,99 +350,73 @@ export default function DevicesPage() {
     setConfirmAction(null); setConfirmText("");
   };
 
-  const openInspector = (id: string) => { 
-    navigate(`/devices/${id}${location.search}`);
-  };
-
   const allVisibleSelected = visibleItems.length > 0 && visibleItems.every(d => selectedIds.includes(d.id));
-  const someVisibleSelected = selectedIds.length > 0 && !allVisibleSelected;
+  const someVisibleSelected = !allVisibleSelected && visibleItems.some(d => selectedIds.includes(d.id));
+  const listParams = new URLSearchParams(location.search);
+  ["tab", "historyFilter", "runId", "commandId"].forEach(key => listParams.delete(key));
+  const listSearch = listParams.toString();
 
-  if (devicesQuery.isLoading) return <Box p="xl"><Title order={2}>Fleet Matrix</Title><Text c="dimmed">Initializing hardware diagnostic link...</Text></Box>;
-  if (devicesQuery.isError) return <QueryStateCard title="Connection Interrupted" message="Unable to establish link with Fleet Matrix." onRetry={() => devicesQuery.refetch()} technicalDetails={devicesQuery.error} />;
+  useLayoutEffect(() => {
+    if (routeDeviceId) {
+      inspector.current?.focus({ preventScroll: true });
+      if (window.matchMedia("(max-width: 74.99em)").matches) window.scrollTo(0, 0);
+    } else if (listPosition.current) {
+      const { scrollY, link } = listPosition.current;
+      window.scrollTo(0, scrollY);
+      link.focus({ preventScroll: true });
+      listPosition.current = null;
+    }
+  }, [routeDeviceId]);
 
   return (
     <Box className={classes.devicesRoot} data-console-open={isConsoleOpen}>
-      <div className={classes.grain} />
-      {isConsoleOpen && <div className={classes.fullscreenBlurBackdrop} />}
-      
-      <Group align="flex-start" wrap="nowrap" gap={0} className={classes.layoutGroup}>
-        {/* Left Side: Inventory List */}
-        <Stack gap="lg" className={classes.inventorySection}>
-          <Card radius="lg" p="md" className={`${classes.glassCard} ${classes.auraBox} ${classes.headerAura}`}>
-            <Group justify="space-between" align="flex-end" wrap="nowrap">
-              <Stack gap={2}><Title order={2} fz={24} fw={900} style={{ letterSpacing: '-1px', color: 'var(--mantine-color-gray-9)' }}>Fleet Matrix</Title><Text fz={11} fw={800} c="olive.7" tt="uppercase" style={{ letterSpacing: '1px' }}>Inventory // Diagnostic Hub</Text></Stack>
-              <Group gap="sm">
-                <Button leftSection={<IconPlus size={16} />} variant="filled" color="olive" onClick={() => setAddDeviceOpen(true)}>Add Device</Button>
-                <Button leftSection={<IconUsers size={16} />} variant="outline" color="olive" onClick={() => setManageGroupsOpen(true)}>Manage Groups</Button>
-              </Group>
+      <Stack gap="md" className={classes.inventorySection}>
+        <Card className={workspace.heroCard} p="lg">
+          <Group justify="space-between">
+            <Title order={1} className={workspace.pageTitle}>Devices</Title>
+            <Group gap="xs">
+              <Button variant="default" leftSection={<IconUsers size={16} />} onClick={() => setManageGroupsOpen(true)}>Manage groups</Button>
+              <Button leftSection={<IconPlus size={16} />} onClick={() => setAddDeviceOpen(true)}>Add device</Button>
             </Group>
-            <SimpleGrid cols={{ base: 1, sm: isConsoleOpen ? 2 : 2, md: isConsoleOpen ? 3 : 5 }} spacing="md" mt="xl">
-              <TextInput placeholder="Search hostname..." leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} className={classes.tacticalSearch} />
-              <Select data={deviceGroupOptions} value={deviceGroupId} onChange={(v) => setDeviceGroupId(v || 'all')} variant="filled" className={classes.tacticalSelect} />
-              <Select data={[{ value: 'all', label: 'All Status' }, { value: 'active', label: 'Active' }, { value: 'deleted', label: 'Deleted' }]} value={statusFilter} onChange={(v) => setStatusFilter(v || 'all')} variant="filled" className={classes.tacticalSelect} />
-              {!isConsoleOpen && (
-                <>
-                  <Select data={[{ value: 'last_seen_desc', label: 'Last seen (newest)' }, { value: 'last_seen_asc', label: 'Last seen (oldest)' }, { value: 'hostname_asc', label: 'Hostname (A–Z)' }]} value={sortKey} onChange={(v) => setSortKey(v || 'last_seen_desc')} variant="filled" className={classes.tacticalSelect} />
-                  <SegmentedControl value={quickView} onChange={(v) => setQuickView(v as QuickView)} data={["all", "needs-attention", "offline"].map(v => ({ label: v.replace('-', ' ').toUpperCase(), value: v }))} size="xs" />
-                </>
+          </Group>
+        </Card>
+
+        <Box className={workspace.tableShell}>
+          <Stack gap="sm" className={`${workspace.tableToolbar} ${classes.toolbar}`}>
+            <div className={classes.filters}>
+              <TextInput label="Search" placeholder="Hostname" leftSection={<IconSearch size={16} />} value={q} onChange={(event) => { setQ(event.currentTarget.value); setOffset(0); }} />
+              <Select label="Group" data={deviceGroupOptions} value={deviceGroupId} onChange={(value) => { setDeviceGroupId(value ?? "all"); setOffset(0); }} />
+              <Select label="Lifecycle" data={[{ value: "all", label: "All statuses" }, { value: "active", label: "Active" }, { value: "deleted", label: "Deleted" }]} value={activeOnly ? "active" : statusFilter} onChange={(value) => { setStatusFilter(value ?? "all"); setActiveOnly(false); setOffset(0); }} />
+              <Select label="Sort" data={[{ value: "last_seen_desc", label: "Last check-in (newest)" }, { value: "last_seen_asc", label: "Last check-in (oldest)" }, { value: "hostname_asc", label: "Hostname (A–Z)" }]} value={sortKey} onChange={(value) => { setSortKey(value ?? "last_seen_desc"); setOffset(0); }} />
+            </div>
+            <Group justify="space-between" gap="xs">
+              <SegmentedControl
+                aria-label="Device quick view"
+                className={classes.quickViews}
+                size="xs"
+                value={quickView}
+                onChange={(value) => { setQuickView(value as QuickView); setOffset(0); }}
+                data={[
+                  { value: "all", label: "All devices" },
+                  { value: "needs-attention", label: "Needs attention" },
+                  { value: "offline", label: "Offline" },
+                  { value: "unassigned", label: "Ungrouped" },
+                ]}
+              />
+              {devicesQuery.isSuccess && (
+                <Text size="sm" c="dimmed">{quickView === "all" ? `${total} ${total === 1 ? "device" : "devices"}` : `${visibleItems.length} on this page`}</Text>
               )}
-            </SimpleGrid>
-          </Card>
+            </Group>
+          </Stack>
 
-          <Card radius="lg" p={0} className={`${classes.glassCard} ${classes.auraBox} ${classes.inventoryTableContainer}`}>
-            <Table verticalSpacing="sm">
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th style={{ width: 40 }}><Checkbox checked={allVisibleSelected} indeterminate={someVisibleSelected} onChange={(e) => setSelectedIds(e.currentTarget.checked ? visibleItems.map(d => d.id) : [])} /></Table.Th>
-                  <Table.Th className={classes.monoHeader}>Endpoint // Identifier</Table.Th>
-                  {!isConsoleOpen && <Table.Th className={classes.monoHeader}>OS_Platform</Table.Th>}
-                  <Table.Th className={classes.monoHeader}>Compliance</Table.Th>
-                  <Table.Th className={classes.monoHeader}>Status</Table.Th>
-                  {!isConsoleOpen && <Table.Th className={classes.monoHeader}>Last_Seen</Table.Th>}
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {visibleItems.map((device) => {
-                  const online = isDeviceOnline(device);
-                  const score = device.health?.compliance_score ?? 100;
-                  const isActive = routeDeviceId === device.id;
-                  const isSelected = selectedIds.includes(device.id);
+          {selectedIds.length > 0 && (
+            <Group className={`${workspace.tableToolbar} ${classes.toolbar}`} justify="space-between">
+              <Text size="sm" fw={600} role="status">{selectedIds.length} {selectedIds.length === 1 ? "device" : "devices"} selected</Text>
+              <Group gap="xs">
+                <Button size="xs" variant="subtle" onClick={() => setSelectedIds([])}>Clear selection</Button>
 
-                  return (
-                    <Table.Tr key={device.id} className={`${classes.diagnosticStrip} ${isActive ? classes.diagnosticStripActive : ''}`} onClick={() => openInspector(device.id)}>
-                      <Table.Td onClick={(e) => e.stopPropagation()}><Checkbox checked={isSelected} onChange={(e) => { const on = e.currentTarget.checked; setSelectedIds(prev => on ? [...prev, device.id] : prev.filter(id => id !== device.id)) }} /></Table.Td>
-                      <Table.Td><Stack gap={0}><Anchor component={Link} to={`/devices/${device.id}${location.search}`} className={classes.hostnameLink} onClick={(e) => e.preventDefault()}>{device.hostname || 'UNNAMED_HOST'}</Anchor><Text fz={10} c="dimmed" ff="monospace">{device.id.slice(0, 8)}...{device.device_key}</Text></Stack></Table.Td>
-                      {!isConsoleOpen && <Table.Td><Group gap="xs"><IconDeviceDesktop size={14} color="gray" /><Text fz="xs" fw={600} c="gray.8">{device.os} {device.arch}</Text></Group></Table.Td>}
-                      <Table.Td><Group gap="sm"><MicroGauge value={score} color={score < 100 ? 'orange' : 'olive'} /><Text fz="xs" fw={800}>{score}%</Text></Group></Table.Td>
-                      <Table.Td><Group gap="xs"><NeonStatusDot online={online} /><Text fz={10} fw={800} tt="uppercase" c={online ? "olive.7" : "gray.6"}>{online ? "Online" : "Offline"}</Text></Group></Table.Td>
-                      {!isConsoleOpen && <Table.Td><Text fz="xs" fw={600} c="gray.7">{new Date(device.last_seen_at || '').toLocaleTimeString()}</Text></Table.Td>}
-                    </Table.Tr>
-                  );
-                })}
-              </Table.Tbody>
-            </Table>
-          </Card>
-        </Stack>
-
-        {/* Right Side: Command Console */}
-        {isConsoleOpen && (
-          <Box className={classes.consoleSection}>
-            <DeviceDetailConsole 
-              deviceId={routeDeviceId!} 
-              onClose={() => navigate(`/devices${location.search}`)} 
-            />
-          </Box>
-        )}
-      </Group>
-
-      {selectedIds.length > 0 && (
-        <Box className={classes.bulkDock}>
-          <Group justify="space-between" align="center">
-            <Text className={classes.bulkDockLabel}>[ {selectedIds.length}_ASSETS_LOCKED ]</Text>
-            <Group gap="sm">
-              <Button size="xs" variant="subtle" color="gray" className={classes.monoHeader} onClick={() => setSelectedIds([])}>[ RELEASE_LOCK ]</Button>
               <Menu position="top-end" withinPortal shadow="xl" width={220}>
-                <Menu.Target><Button size="sm" color="olive" rightSection={<IconChevronDown size={14} />}>EXECUTE_COMMAND</Button></Menu.Target>
+                <Menu.Target><Button size="xs" variant="light" rightSection={<IconChevronDown size={14} />}>Bulk actions</Button></Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Label>Operational Commands</Menu.Label>
                   <Menu.Item leftSection={<IconRocket size={14} />} onClick={() => queueCommand("Bulk Sync", selectedIds, { type: "trigger_run", priority: 10 })}>Force Sync All</Menu.Item>
@@ -539,8 +431,103 @@ export default function DevicesPage() {
                   <Menu.Item color="red" leftSection={<IconX size={14} />} onClick={() => { setConfirmAction("delete"); setConfirmText(""); }}>Delete Selected</Menu.Item>
                 </Menu.Dropdown>
               </Menu>
+              </Group>
             </Group>
-          </Group>
+          )}
+
+          {devicesQuery.isLoading ? (
+            <Group className={classes.state} role="status"><Loader size="xs" /><Text size="sm">Loading devices…</Text></Group>
+          ) : devicesQuery.isError ? (
+            <QueryStateCard title="Could not load devices" message="Try refreshing the inventory." onRetry={() => devicesQuery.refetch()} technicalDetails={devicesQuery.error} />
+          ) : visibleItems.length === 0 ? (
+            <Stack className={classes.state} gap={4}>
+              <Text fw={600}>{q || deviceGroupId !== "all" || effectiveStatus || quickView !== "all" ? "No matching devices" : "No devices to display"}</Text>
+              <Text size="sm" c="dimmed">{quickView !== "all" ? "Try another view or page." : "Adjust the filters or add a device to populate this list."}</Text>
+            </Stack>
+          ) : (
+            <Table.ScrollContainer minWidth={510} type="native">
+              <Table aria-label="Device inventory">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th w={44}>
+                      <Checkbox aria-label="Select all visible devices" checked={allVisibleSelected} indeterminate={someVisibleSelected} onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        const visibleIds = new Set(visibleItems.map(device => device.id));
+                        setSelectedIds(previous => checked ? [...new Set([...previous, ...visibleIds])] : previous.filter(id => !visibleIds.has(id)));
+                      }} />
+                    </Table.Th>
+                    <Table.Th>Device</Table.Th>
+                    <Table.Th>Health</Table.Th>
+                    <Table.Th>Last check-in</Table.Th>
+                    <Table.Th>Last run</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {visibleItems.map(device => {
+                    const name = device.hostname || "Unnamed device";
+                    const checkIn = device.last_seen_at ? new Date(device.last_seen_at) : null;
+                    const validCheckIn = checkIn && Number.isFinite(checkIn.getTime()) ? checkIn : null;
+                    const platform = [device.os, device.arch].filter(Boolean).join(" ");
+                    const metadata = [platform, ...deviceGroupNames(device)].filter(Boolean).join(" · ");
+                    return (
+                      <Table.Tr key={device.id} className={`${workspace.interactiveRow} ${routeDeviceId === device.id ? workspace.interactiveRowActive : ""}`}>
+                        <Table.Td>
+                          <Checkbox aria-label={`Select ${name}`} checked={selectedIds.includes(device.id)} onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            setSelectedIds(previous => checked ? [...previous, device.id] : previous.filter(id => id !== device.id));
+                          }} />
+                        </Table.Td>
+                        <Table.Td>
+                          <Anchor
+                            component={Link}
+                            to={{ pathname: `/devices/${encodeURIComponent(device.id)}`, search: listSearch }}
+                            aria-current={routeDeviceId === device.id ? "page" : undefined}
+                            fw={700}
+                            className={classes.hostnameLink}
+                            onClick={(event) => {
+                              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                              listPosition.current = { link: event.currentTarget, scrollY: window.scrollY };
+                            }}
+                          >{name}</Anchor>
+                          {metadata && <Text size="xs" c="dimmed">{metadata}</Text>}
+                          {device.status === "deleted" && <StatusSignal meta={lifecycleSignalMeta(device.status)} mode="compact" />}
+                        </Table.Td>
+                        <Table.Td><StatusSignal meta={healthSignalMeta(isDeviceOffline(device) ? "offline" : device.health)} mode="compact" /></Table.Td>
+                        <Table.Td>
+                          {validCheckIn ? (
+                            <Text component="time" dateTime={validCheckIn.toISOString()} title={validCheckIn.toLocaleString()} size="sm" className={classes.checkIn}>
+                              {relativeTimeLabel(device.last_seen_at)}
+                            </Text>
+                          ) : <Text size="sm" c="dimmed">No check-in</Text>}
+                        </Table.Td>
+                        <Table.Td><StatusSignal meta={runSignalMeta(device.last_run?.status)} mode="compact" /></Table.Td>
+                      </Table.Tr>
+                    );
+                  })}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+          )}
+
+          {(offset > 0 || total > limit) && (
+            <Group className={`${workspace.tableFooter} ${classes.toolbar}`} justify="space-between">
+              <Text size="sm" c="dimmed">Page {Math.floor(offset / limit) + 1}</Text>
+              <Group gap="xs">
+                <Button size="xs" variant="default" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Previous</Button>
+                <Button size="xs" variant="default" disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>Next</Button>
+              </Group>
+            </Group>
+          )}
+        </Box>
+      </Stack>
+
+      {routeDeviceId && (
+        <Box component="aside" className={`${workspace.panelCard} ${classes.consoleSection}`} aria-label="Device details" ref={inspector} tabIndex={-1}>
+          <DeviceDetailConsole
+            key={routeDeviceId}
+            deviceId={routeDeviceId}
+            onClose={() => navigate({ pathname: "/devices", search: listSearch })}
+          />
         </Box>
       )}
 

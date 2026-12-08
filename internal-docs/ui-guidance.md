@@ -46,6 +46,14 @@ This document defines the shared design language for:
 - Keep spacing on an 8px rhythm (`xs/sm/md/lg`) and align section edges across cards.
 - Maintain consistent row density across list pages (Instances, Nodes, Policy Builder).
 
+## Tenant workspace reference
+
+- Use Dashboard as the reference for visual hierarchy. Its contour accents, animated signals, and dark telemetry are reserved for posture summaries and diagnostic views.
+- Use Devices as the reference for operational lists. Use the existing shell gutter, a quiet title panel with an olive edge, and one table surface with inset toolbars. Keep list controls visible in split view and put detail actions in the inspector. At narrow widths, the inspector uses the workspace and returns focus to the device link when closed.
+- Use the semantic surface and border variables in `ui/src/styles/global.css` and the reusable containers in `ui/src/styles/workspaceChrome.module.css`. Standard cards, tables, dialogs, and drawers inherit the Mantine theme. Share a workspace container instead of recreating its tint or shadow per page.
+- Use IBM Plex Sans for headings, labels, and controls. Use IBM Plex Mono for values such as device keys, IDs, and diagnostic readouts. Use olive for primary actions and positive status, orange for caution, and red for failures and destructive actions. Include readable labels with health and outcome colors.
+- Audit the shell and sign-in, then triage and run history, configuration and library, and reporting and Ops. Capture the route at desktop and narrow widths. Include open details, selection, and loading, empty, and error states wherever they affect the workflow. Record the fixture or environment with the evidence.
+
 ## Interaction Patterns
 
 1. Progressive disclosure

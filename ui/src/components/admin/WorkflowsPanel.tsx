@@ -694,60 +694,62 @@ export default function WorkflowsPanel({ tenantId }: WorkflowsPanelProps) {
 
           <Divider />
 
-          <Table withTableBorder striped highlightOnHover>
-            <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th>Action</Table.Th>
-                  <Table.Th>Scope</Table.Th>
-                  <Table.Th>Interval</Table.Th>
-                  <Table.Th>Enabled</Table.Th>
-                  <Table.Th>Actions</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {schedules.length === 0 ? (
+          <Table.ScrollContainer minWidth={680} type="native">
+            <Table withTableBorder striped highlightOnHover>
+              <Table.Thead>
                   <Table.Tr>
-                    <Table.Td colSpan={6}>
-                      <Text size="sm" c="dimmed">
-                        No automation schedules configured yet.
-                      </Text>
-                    </Table.Td>
+                    <Table.Th>Name</Table.Th>
+                    <Table.Th>Action</Table.Th>
+                    <Table.Th>Scope</Table.Th>
+                    <Table.Th>Interval</Table.Th>
+                    <Table.Th>Enabled</Table.Th>
+                    <Table.Th>Actions</Table.Th>
                   </Table.Tr>
-              ) : (
-                schedules.map((row) => (
-                  <Table.Tr key={row.id}>
-                    <Table.Td>{row.name}</Table.Td>
-                    <Table.Td>{row.action_type}</Table.Td>
-                    <Table.Td>{prettyScope(row.scope_type, row.scope_id)}</Table.Td>
-                    <Table.Td>{row.interval_seconds}s</Table.Td>
-                    <Table.Td>{row.enabled ? 'yes' : 'no'}</Table.Td>
-                    <Table.Td>
-                      <Group gap="xs">
-                        <Button
-                          size="xs"
-                          variant="light"
-                          onClick={() => loadScheduleIntoForm(row)}
-                          aria-label={`Edit ${row.name}`}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="light"
-                          color="red"
-                          onClick={() => setDeleteScheduleTarget(row)}
-                          aria-label={`Delete ${row.name}`}
-                        >
-                          Delete
-                        </Button>
-                      </Group>
-                    </Table.Td>
-                  </Table.Tr>
-                ))
-              )}
-            </Table.Tbody>
-          </Table>
+                </Table.Thead>
+                <Table.Tbody>
+                  {schedules.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={6}>
+                        <Text size="sm" c="dimmed">
+                          No automation schedules configured yet.
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                ) : (
+                  schedules.map((row) => (
+                    <Table.Tr key={row.id}>
+                      <Table.Td>{row.name}</Table.Td>
+                      <Table.Td>{row.action_type}</Table.Td>
+                      <Table.Td>{prettyScope(row.scope_type, row.scope_id)}</Table.Td>
+                      <Table.Td>{row.interval_seconds}s</Table.Td>
+                      <Table.Td>{row.enabled ? 'yes' : 'no'}</Table.Td>
+                      <Table.Td>
+                        <Group gap="xs">
+                          <Button
+                            size="xs"
+                            variant="light"
+                            onClick={() => loadScheduleIntoForm(row)}
+                            aria-label={`Edit ${row.name}`}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="light"
+                            color="red"
+                            onClick={() => setDeleteScheduleTarget(row)}
+                            aria-label={`Delete ${row.name}`}
+                          >
+                            Delete
+                          </Button>
+                        </Group>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))
+                )}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         </Stack>
       </Paper>
       <ConfirmDangerModal

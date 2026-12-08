@@ -17,17 +17,19 @@
   /* Semantic Layers */
   --bl-surface-page: var(--mantine-color-gray-1);
   --bl-surface-card: var(--mantine-color-white);
-  --bl-surface-inset: rgba(0, 0, 0, 0.03);
+  --bl-surface-inset: var(--mantine-color-gray-0);
   --bl-surface-hover: rgba(116, 129, 92, 0.05);
+  --bl-surface-selected: var(--mantine-color-olive-0);
 
   /* Semantic Borders */
-  --bl-border-soft: rgba(0, 0, 0, 0.06);
+  --bl-border-soft: var(--mantine-color-gray-3);
   --bl-border-strong: rgba(0, 0, 0, 0.16);
+  --bl-border-accent: var(--mantine-color-olive-4);
 
   /* Semantic Text */
   --bl-text-primary: var(--mantine-color-gray-9);
-  --bl-text-secondary: var(--mantine-color-gray-7);
-  --bl-text-muted: var(--mantine-color-gray-5);
+  --bl-text-secondary: var(--mantine-color-gray-8);
+  --bl-text-muted: var(--mantine-color-gray-8);
 
   /* Elevation */
   --bl-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
@@ -62,6 +64,7 @@ samp {
 }
 
 .bl-page-stage {
+  min-width: 0;
   animation: bl-page-enter 380ms var(--bl-ease-standard);
 }
 
