@@ -14,7 +14,6 @@ import {
   Group,
   Loader,
   Menu,
-  ScrollArea,
   Select,
   SimpleGrid,
   Stack,
@@ -73,6 +72,7 @@ import CommandExecutionModal from '../../pages/logs/CommandExecutionModal'
 import RunDetailDrawer from '../../pages/RunDetailDrawer'
 import type { SoftwareLibraryListItem } from '../../lib/api'
 
+import { relativeTimeLabel } from '../../lib/relativeTime'
 import classes from './DeviceDetailConsole.module.css'
 
 import { 
@@ -172,21 +172,6 @@ function durationLabel(start?: string | null, end?: string | null, durationMs?: 
   return `${(diff / 1000).toFixed(2)} s`
 }
 
-function relativeTimeLabel(value?: string | null): string {
-  if (!value) return '—'
-  const ts = new Date(value).getTime()
-  const diff = Date.now() - ts
-  if (diff < 0) return 'just now'
-  const seconds = Math.floor(diff / 1000)
-  if (seconds < 60) return `${seconds}s ago`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  return `${days}d ago`
-}
-
 function asArray<T>(val: any): T[] {
   return Array.isArray(val) ? val : []
 }
@@ -200,14 +185,14 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialQueryState = parseDeviceDetailQueryState(searchParams)
-  
+
   const [activeTab, setActiveTab] = useState<DetailTab>(initialQueryState.tab)
   const [selectedRunId, setSelectedRunId] = useState<string | null>(initialQueryState.runId)
   const [selectedCommandId, setSelectedCommandId] = useState<string | null>(initialQueryState.commandId)
   const [selectedCommandSource, setSelectedCommandSource] = useState<string | null>(null)
   const [runScriptOpen, setRunScriptOpen] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
-  
+
   const [applicationSearch, setApplicationSearch] = useState('')
   const [historyFilter, setHistoryFilter] = useState<'all' | 'runs' | 'commands'>(initialQueryState.historyFilter)
 
@@ -264,12 +249,9 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
 
   // Processed Data
   const health = device?.health ?? null
-  const onlineSignal = health?.offline
-    ? healthSignalMeta('offline')
-    : { ...healthSignalMeta('ok'), label: 'Online', detail: 'Endpoint is reachable and checking in.' }
-  const healthSignal = healthSignalMeta(health)
+  const healthSignal = healthSignalMeta(health?.offline ? 'offline' : health)
   const lastRunSignal = runSignalMeta(data?.last_run?.status)
-  
+
   const lastSeenRelative = relativeTimeLabel(device?.last_seen_at)
   const pendingCommandCount = commands.filter(c => c.status === 'pending' || c.status === 'leased').length
 
@@ -360,32 +342,42 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
     }
   }
 
-  if (debugQuery.isLoading) return <Box p="xl" className={classes.loadingState}><Group justify="center"><Loader size="sm" color="olive" /><Text c="gray.5" fw={700} ff="monospace" size="xs">INITIALIZING_CONSOLE_LINK...</Text></Group></Box>
-  if (!device) return <Alert color="red" title="Error">Device not found</Alert>
+  if (!device) {
+    return (
+      <Stack p="md" gap="sm">
+        <Group justify="space-between">
+          <Text fw={700}>Device details</Text>
+          <ActionIcon aria-label="Close device details" variant="subtle" onClick={onClose}><IconX size={16} /></ActionIcon>
+        </Group>
+        {debugQuery.isLoading ? (
+          <Group className={classes.loadingState} role="status"><Loader size="xs" /><Text size="sm">Loading device details…</Text></Group>
+        ) : (
+          <Alert color="red" title="Could not load device details">
+            <Button size="xs" variant="subtle" onClick={() => debugQuery.refetch()}>Retry</Button>
+          </Alert>
+        )}
+      </Stack>
+    )
+  }
 
   return (
     <Box className={classes.consoleRoot}>
-      <div className={classes.glassBacking} />
-      
-      <ScrollArea className={classes.scrollRegion} offsetScrollbars>
-        <Stack p="xl" gap="xl" className={classes.contentStack}>
-          
-          <Box className={classes.consoleHeader}>
-            <Group justify="space-between" align="flex-start" wrap="nowrap">
+        <Stack p={{ base: 'md', sm: 'lg' }} gap="lg" className={classes.contentStack}>
+          <Box>
+            <Group justify="space-between" align="flex-start">
               <Stack gap={4}>
                 <Group gap="xs">
-                  <Text ff="monospace" fz={10} fw={800} c="olive.5">ENDPOINT_BLUEPRINT //</Text>
-                  <ActionIcon variant="subtle" size="xs" onClick={onClose} color="gray"><IconX size={14}/></ActionIcon>
+                  <Text ff="monospace" fz={10} fw={800} c="olive.8">Device details</Text>
+                  <ActionIcon aria-label="Close device details" variant="subtle" size="sm" onClick={onClose} color="gray"><IconX size={14}/></ActionIcon>
                 </Group>
-                <Title order={2} className={classes.heroTitle}>{device.hostname || 'UNNAMED_HOST'}</Title>
-                <Text fz="xs" ff="monospace" c="gray.6">{device.id}</Text>
+                <Title order={2} className={classes.heroTitle}>{device.hostname || 'Unnamed device'}</Title>
+                <Text fz="xs" ff="monospace" c="dimmed">{device.id}</Text>
                 <Group gap="md" mt="xs">
-                  <StatusSignal meta={onlineSignal} mode="compact" />
                   <StatusSignal meta={healthSignal} mode="compact" />
                   <StatusSignal meta={lastRunSignal} mode="compact" />
                 </Group>
               </Stack>
-              
+
               <Group gap="xs">
                 <Button 
                   size="xs" 
@@ -395,10 +387,10 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                   loading={actionLoading === 'Run now'}
                   onClick={() => queueAction('Run now', { type: 'trigger_run', priority: 10 })}
                 >
-                  RUN_NOW
+                  Run now
                 </Button>
                 <Menu position="bottom-end" withinPortal>
-                  <Menu.Target><ActionIcon variant="outline" color="olive" size="md"><IconDotsVertical size={16}/></ActionIcon></Menu.Target>
+                  <Menu.Target><ActionIcon aria-label="Device actions" variant="default" size="md"><IconDotsVertical size={16}/></ActionIcon></Menu.Target>
                   <Menu.Dropdown>
                     <Menu.Label>Technical Commands</Menu.Label>
                     <Menu.Item leftSection={<IconRefresh size={14}/>} onClick={() => queueAction('Inventory', { type: 'one_off', payload: { op: 'preflight_summary' } })}>Refresh Inventory</Menu.Item>
@@ -410,34 +402,34 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
             </Group>
           </Box>
 
-          <Divider color="rgba(116, 129, 92, 0.15)" />
+          <Divider />
 
           <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm">
             <Box className={classes.pulseTile}>
-              <Text className={classes.pulseLabel}>HEARTBEAT</Text>
+              <Text className={classes.pulseLabel}>Last check-in</Text>
               <Text className={classes.pulseValue}>{lastSeenRelative}</Text>
             </Box>
             <Box className={classes.pulseTile}>
-              <Text className={classes.pulseLabel}>RUN_STATE</Text>
+              <Text className={classes.pulseLabel}>Last run</Text>
               <Text className={classes.pulseValue}>{lastRunSignal.label}</Text>
             </Box>
             <Box className={classes.pulseTile}>
-              <Text className={classes.pulseLabel}>QUEUE_DEPTH</Text>
+              <Text className={classes.pulseLabel}>Queued commands</Text>
               <Text className={classes.pulseValue}>{pendingCommandCount}</Text>
             </Box>
             <Box className={classes.pulseTile}>
-              <Text className={classes.pulseLabel}>PATCH_POSTURE</Text>
+              <Text className={classes.pulseLabel}>Patch status</Text>
               <Text className={classes.pulseValue}>{updateStatusSummary.label}</Text>
             </Box>
           </SimpleGrid>
 
-          <Tabs className={classes.tacticalTabs} variant="unstyled" value={activeTab} onChange={(v) => setActiveTab(v as any)}>
-            <Tabs.List className={classes.tabsList}>
-              <Tabs.Tab value="overview" className={classes.tabsTab}>OVERVIEW</Tabs.Tab>
-              <Tabs.Tab value="updates" className={classes.tabsTab}>UPDATES</Tabs.Tab>
-              <Tabs.Tab value="inventory" className={classes.tabsTab}>INVENTORY</Tabs.Tab>
-              <Tabs.Tab value="policies" className={classes.tabsTab}>POLICIES</Tabs.Tab>
-              <Tabs.Tab value="history" className={classes.tabsTab}>HISTORY</Tabs.Tab>
+          <Tabs value={activeTab} onChange={(v) => setActiveTab(v as any)}>
+            <Tabs.List >
+              <Tabs.Tab value="overview">Overview</Tabs.Tab>
+              <Tabs.Tab value="updates">Updates</Tabs.Tab>
+              <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
+              <Tabs.Tab value="policies">Policies</Tabs.Tab>
+              <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
 
             <Box mt="xl">
@@ -445,23 +437,23 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                 <Stack gap="lg">
                   <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
                     <Card className={classes.consoleCard}>
-                      <Text fz={10} fw={800} c="olive.5" mb="md" tt="uppercase">System Metadata</Text>
+                      <Text fz={10} fw={800} c="olive.8" mb="md" tt="uppercase">System Metadata</Text>
                       <Stack gap="xs">
-                        <Group justify="space-between"><Text fz="xs" c="gray.6">OS_VERSION</Text><Text fz="xs" fw={700}>{device.os} {device.os_version}</Text></Group>
-                        <Group justify="space-between"><Text fz="xs" c="gray.6">ARCHITECTURE</Text><Text fz="xs" fw={700}>{device.arch}</Text></Group>
-                        <Group justify="space-between"><Text fz="xs" c="gray.6">AGENT_BUILD</Text><Text fz="xs" fw={700}>{device.agent_version}</Text></Group>
-                        <Group justify="space-between"><Text fz="xs" c="gray.6">DEVICE_KEY</Text><Text fz="xs" ff="monospace" fw={700}>{device.device_key}</Text></Group>
+                        <Group justify="space-between"><Text fz="xs" c="dimmed">Operating system</Text><Text fz="xs" fw={700}>{device.os} {device.os_version}</Text></Group>
+                        <Group justify="space-between"><Text fz="xs" c="dimmed">Architecture</Text><Text fz="xs" fw={700}>{device.arch}</Text></Group>
+                        <Group justify="space-between"><Text fz="xs" c="dimmed">Agent version</Text><Text fz="xs" fw={700}>{device.agent_version}</Text></Group>
+                        <Group justify="space-between"><Text fz="xs" c="dimmed">Device key</Text><Text fz="xs" ff="monospace" fw={700}>{device.device_key}</Text></Group>
                       </Stack>
                     </Card>
                     <Card className={classes.consoleCard}>
-                      <Text fz={10} fw={800} c="olive.5" mb="md" tt="uppercase">Effective Policy</Text>
+                      <Text fz={10} fw={800} c="olive.8" mb="md" tt="uppercase">Effective Policy</Text>
                       <Stack gap="xs">
                         <Group justify="space-between">
-                          <Text fz="xs" c="gray.6">ASSIGNED_PLAN</Text>
-                          <Anchor component={Link} to={`/policies/`} fz="xs" fw={700} c="olive.4">{effectivePolicyName}</Anchor>
+                          <Text fz="xs" c="dimmed">Policy</Text>
+                          <Anchor component={Link} to={`/policies/`} fz="xs" fw={700} c="olive.8">{effectivePolicyName}</Anchor>
                         </Group>
                         <Group justify="space-between">
-                          <Text fz="xs" c="gray.6">ENFORCEMENT_MODE</Text>
+                          <Text fz="xs" c="dimmed">Mode</Text>
                           <TechnicalBadge color="blue">{data?.effective_policy?.mode || 'MONITOR'}</TechnicalBadge>
                         </Group>
                       </Stack>
@@ -469,7 +461,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                   </SimpleGrid>
 
                   <Card className={classes.consoleCard}>
-                    <Text fz={10} fw={800} c="olive.5" mb="md" tt="uppercase">Compliance Summary</Text>
+                    <Text fz={10} fw={800} c="olive.8" mb="md" tt="uppercase">Compliance Summary</Text>
                     <Table verticalSpacing="xs" className={classes.tacticalTable}>
                       <Table.Thead>
                         <Table.Tr>
@@ -482,12 +474,12 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                         {policyRows.map(row => (
                           <Table.Tr key={row.policyName}>
                             <Table.Td fz="xs" fw={700}>{row.policyName}</Table.Td>
-                            <Table.Td fz="xs" c="gray.6">{row.checks} items</Table.Td>
+                            <Table.Td fz="xs" c="dimmed">{row.checks} items</Table.Td>
                             <Table.Td style={{ textAlign: 'right' }}><TechnicalBadge color={policyStatusColor(row.status)}>{row.status}</TechnicalBadge></Table.Td>
                           </Table.Tr>
                         ))}
                         {policyRows.length === 0 && (
-                          <Table.Tr><Table.Td colSpan={3} py="xl"><Text fz="xs" c="dimmed" ta="center">No compliance telemetry reported yet.</Text></Table.Td></Table.Tr>
+                          <Table.Tr><Table.Td colSpan={3} py="xl"><Text fz="xs" c="dimmed" ta="center">No compliance evidence reported yet.</Text></Table.Td></Table.Tr>
                         )}
                       </Table.Tbody>
                     </Table>
@@ -498,8 +490,8 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
               <Tabs.Panel value="updates">
                 <Card className={classes.consoleCard}>
                    <Group justify="space-between" mb="xl">
-                     <Text fz={10} fw={800} c="olive.5" tt="uppercase">Available Update Stream</Text>
-                     <Button size="xs" variant="outline" color="olive" onClick={() => queueAction('Scan', { type: 'one_off', payload: { op: 'update_scan' } })}>INIT_SCAN</Button>
+                     <Text fz={10} fw={800} c="olive.8" tt="uppercase">Available Update Stream</Text>
+                     <Button size="xs" variant="outline" color="olive" onClick={() => queueAction('Scan', { type: 'one_off', payload: { op: 'update_scan' } })}>Scan for updates</Button>
                    </Group>
                    <Stack gap="xs">
                      {allUpdateOffers.map((offer: any) => (
@@ -513,7 +505,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                          </TechnicalBadge>
                        </Group>
                      ))}
-                     {allUpdateOffers.length === 0 && <Text fz="xs" c="dimmed" ta="center" py="xl">Environment is currently current.</Text>}
+                     {allUpdateOffers.length === 0 && <Text fz="xs" c="dimmed" ta="center" py="xl">No update offers to display.</Text>}
                    </Stack>
                 </Card>
               </Tabs.Panel>
@@ -525,7 +517,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                       mb="md" 
                       size="xs" 
                       leftSection={<IconSearch size={14}/>} 
-                      className={classes.tacticalInput}
+
                       value={applicationSearch}
                       onChange={(e) => setApplicationSearch(e.currentTarget.value)}
                     />
@@ -540,7 +532,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                         {inventoryItems.map((row, idx) => (
                           <Table.Tr key={idx}>
                             <Table.Td fz="xs" fw={700}>{row.name}</Table.Td>
-                            <Table.Td fz="xs" c="gray.6">{row.version || '—'}</Table.Td>
+                            <Table.Td fz="xs" c="dimmed">{row.version || '—'}</Table.Td>
                           </Table.Tr>
                         ))}
                       </Table.Tbody>
@@ -550,7 +542,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
 
               <Tabs.Panel value="policies">
                  <Card className={classes.consoleCard}>
-                    <Text fz={10} fw={800} c="olive.5" mb="md" tt="uppercase">Active Policy Assignments</Text>
+                    <Text fz={10} fw={800} c="olive.8" mb="md" tt="uppercase">Active Policy Assignments</Text>
                     <Stack gap="xs">
                       {assignments.map(a => (
                         <Group key={a.assignment_id} justify="space-between" className={classes.itemRow}>
@@ -584,7 +576,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
                                 <Text fz={10} c="dimmed">{relativeTimeLabel(event.at)}</Text>
                               </Stack>
                             </Table.Td>
-                            <Table.Td fz="xs" c="gray.6">{event.durationLabel}</Table.Td>
+                            <Table.Td fz="xs" c="dimmed">{event.durationLabel}</Table.Td>
                             <Table.Td style={{ textAlign: 'right', paddingRight: '16px' }}><TechnicalBadge color={event.source === 'run' ? 'gray' : 'olive'}>{event.status}</TechnicalBadge></Table.Td>
                           </Table.Tr>
                         ))}
@@ -595,7 +587,7 @@ export default function DeviceDetailConsole({ deviceId, onClose }: DeviceDetailC
             </Box>
           </Tabs>
         </Stack>
-      </ScrollArea>
+
 
       {/* Modals and Sidecars */}
       <RunLibraryScriptModal

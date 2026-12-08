@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-test('repro: clicking device row opens HUD', async ({ page }) => {
+test('opening device details preserves the filtered list and its selection', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('baseliner.apiBaseUrl', '/api')
     localStorage.setItem('baseliner.adminKey', 'test-admin-key')
@@ -24,9 +24,9 @@ test('repro: clicking device row opens HUD', async ({ page }) => {
             os: 'windows',
             os_version: '10.0',
             arch: 'AMD64',
-            last_seen_at: new Date().toISOString(),
+            last_seen_at: new Date(Date.now() - 3600_000).toISOString(),
             device_group_names: ['Tier-1'],
-            health: { compliance_score: 98, status: 'ok' },
+            health: { status: 'offline', offline: true },
           }
         ],
       }),
@@ -37,16 +37,30 @@ test('repro: clicking device row opens HUD', async ({ page }) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) })
   })
 
-  await page.goto('/devices')
-  
-  // Click the row (not the checkbox)
-  await page.getByText('REPRO-HOST').click()
-  
-  // Check if HUD opens
-  await expect(page.getByText('[ HARDWARE_DIAGNOSTIC_HUD ]')).toBeVisible()
-  
-  // Check if "OPEN_FULL_BLUEPRINT" link is there
-  const blueprintBtn = page.getByRole('link', { name: 'OPEN_FULL_BLUEPRINT' })
-  await expect(blueprintBtn).toBeVisible()
-  await expect(blueprintBtn).toHaveAttribute('href', '/devices/dev-repro')
+  await page.route('**/api/v1/admin/devices/dev-repro/debug', route => route.fulfill({
+    json: {
+      device: { id: 'dev-repro', hostname: 'REPRO-HOST', health: { status: 'offline' } },
+      assignments: [],
+    },
+  }))
+
+  await page.goto('/devices?quick=offline&q=REPRO')
+  const search = page.getByRole('textbox', { name: 'Search', exact: true })
+  const checkbox = page.getByRole('checkbox', { name: 'Select REPRO-HOST' })
+  const link = page.getByRole('link', { name: 'REPRO-HOST' })
+  await checkbox.check()
+  await expect(page.getByText('1 device selected')).toBeVisible()
+  await link.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/devices\/dev-repro\?.*quick=offline/)
+  await expect(page.getByRole('heading', { name: 'REPRO-HOST' })).toBeVisible()
+  await expect(search).toHaveValue('REPRO')
+  await expect(checkbox).toBeChecked()
+
+  await page.getByRole('button', { name: 'Close device details' }).click()
+  await expect(page.getByRole('complementary', { name: 'Device details' })).toHaveCount(0)
+  await expect(link).toBeFocused()
+  await expect(checkbox).toBeChecked()
+  await page.getByRole('button', { name: 'Bulk actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Assign Policy' })).toBeVisible()
 })

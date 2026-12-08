@@ -1,4 +1,4 @@
-import { test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 test('devices list visual audit snapshot', async ({ page }) => {
   await page.addInitScript(() => {
@@ -51,7 +51,7 @@ test('devices list visual audit snapshot', async ({ page }) => {
             arch: 'AMD64',
             last_seen_at: '2026-02-26T20:30:00Z',
             device_group_names: ['Pilot'],
-            health: { status: 'warn' },
+            health: { status: 'warn', compliance_score: null },
             last_run: { status: 'succeeded' },
           },
         ],
@@ -76,8 +76,11 @@ test('devices list visual audit snapshot', async ({ page }) => {
   })
 
   await page.goto('/devices')
-  await page.getByRole('heading', { name: 'Devices' }).waitFor({ state: 'visible' })
-  await page.waitForTimeout(800)
+  await expect(page.getByRole('heading', { name: 'Devices', exact: true })).toBeVisible()
+  const inventory = page.getByRole('table', { name: 'Device inventory' })
+  await expect(inventory.getByRole('row', { name: /OFFLINE-LAPTOP/i })).toContainText('Run failed')
+  await expect(inventory.getByRole('row', { name: /WARN-STATION/i })).toContainText('Degraded')
+  await expect(inventory).not.toContainText('100%')
 
   await page.screenshot({
     path: '../.artifacts/ui-audit/devices-list-refactor.png',

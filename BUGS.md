@@ -51,6 +51,18 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20261208-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-12-08` UTC
+- Environment: Tenant UI at `cb4d2b0d`, local Playwright preview using mocked device inventory data.
+- Symptoms and reproduction: Open `/devices` with an inventory response that omits `health.compliance_score`. The compliance cell displays a green gauge labeled `100%`.
+- Evidence: The Playwright Devices capture reproduced the result. `DevicesPage.tsx` defaults missing scores to `100`, and the server's `DeviceHealth` inventory schema does not include a compliance score.
+- Impact: The Devices list presents absent or unevaluated evidence as perfect compliance, which can mislead operator triage.
+- Resolution: The inventory table now shows health, last check-in, and last run from supported fields. The device inspector remains the entry point for reported compliance evidence and includes a no-evidence state.
+- Verification: The local Playwright inventory fixture passed with both omitted and null scores. It verified the expected health and run labels and the absence of a fabricated 100% score. Dev validation remains pending.
+
 ### BUG-20261204-002
 
 - Status: `in_progress`

@@ -47,7 +47,7 @@ export function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
             placeholder="Purpose / owner"
             value={note}
             onChange={(e) => setNote(e.currentTarget.value)}
-            w={320}
+            w={{ base: '100%', sm: 320 }}
           />
           <Select
             label="Scope"
@@ -91,67 +91,69 @@ export function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
             {adminApi.formatAdminError(keysQ.error)}
           </Alert>
         ) : (
-          <Table striped highlightOnHover withTableBorder>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Prefix</Table.Th>
-                <Table.Th>Scopes</Table.Th>
-                <Table.Th>Created</Table.Th>
-                <Table.Th>Created by</Table.Th>
-                <Table.Th>Last used</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th></Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {(keysQ.data ?? []).map((k) => (
-                <Table.Tr key={k.id}>
-                  <Table.Td>
-                    <Code>{k.prefix}</Code>
-                    {k.note ? <Text size="sm" c="dimmed">{k.note}</Text> : null}
-                  </Table.Td>
-                  <Table.Td>
-                    <Group gap={6}>
-                      {(k.scopes && k.scopes.length > 0 ? k.scopes : k.scope ? [k.scope] : []).map((s) => (
-                        <Badge key={s} variant="light">
-                          {s}
-                        </Badge>
-                      ))}
-                    </Group>
-                  </Table.Td>
-                  <Table.Td>{k.created_at ? formatDateTime(k.created_at) : "unknown"}</Table.Td>
-                  <Table.Td>{k.created_by ?? "unknown"}</Table.Td>
-                  <Table.Td>{k.last_used_at ? formatDateTime(k.last_used_at) : "unknown"}</Table.Td>
-                  <Table.Td>
-                    {k.revoked_at ? (
-                      <Badge color="red" variant="light">
-                        revoked
-                      </Badge>
-                    ) : (
-                      <Badge color="green" variant="light">
-                        active
-                      </Badge>
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <Group justify="flex-end">
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color="red"
-                        disabled={!!k.revoked_at || revokeM.isPending}
-                        onClick={() => {
-                          setConfirmRevoke(k);
-                        }}
-                      >
-                        Revoke
-                      </Button>
-                    </Group>
-                  </Table.Td>
+          <Table.ScrollContainer minWidth={680} type="native">
+            <Table striped highlightOnHover withTableBorder>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Prefix</Table.Th>
+                  <Table.Th>Scopes</Table.Th>
+                  <Table.Th>Created</Table.Th>
+                  <Table.Th>Created by</Table.Th>
+                  <Table.Th>Last used</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th></Table.Th>
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+              </Table.Thead>
+              <Table.Tbody>
+                {(keysQ.data ?? []).map((k) => (
+                  <Table.Tr key={k.id}>
+                    <Table.Td>
+                      <Code>{k.prefix}</Code>
+                      {k.note ? <Text size="sm" c="dimmed">{k.note}</Text> : null}
+                    </Table.Td>
+                    <Table.Td>
+                      <Group gap={6}>
+                        {(k.scopes && k.scopes.length > 0 ? k.scopes : k.scope ? [k.scope] : []).map((s) => (
+                          <Badge key={s} variant="light">
+                            {s}
+                          </Badge>
+                        ))}
+                      </Group>
+                    </Table.Td>
+                    <Table.Td>{k.created_at ? formatDateTime(k.created_at) : "unknown"}</Table.Td>
+                    <Table.Td>{k.created_by ?? "unknown"}</Table.Td>
+                    <Table.Td>{k.last_used_at ? formatDateTime(k.last_used_at) : "unknown"}</Table.Td>
+                    <Table.Td>
+                      {k.revoked_at ? (
+                        <Badge color="red" variant="light">
+                          revoked
+                        </Badge>
+                      ) : (
+                        <Badge color="green" variant="light">
+                          active
+                        </Badge>
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      <Group justify="flex-end">
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="red"
+                          disabled={!!k.revoked_at || revokeM.isPending}
+                          onClick={() => {
+                            setConfirmRevoke(k);
+                          }}
+                        >
+                          Revoke
+                        </Button>
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         )}
       </Paper>
 
@@ -263,71 +265,73 @@ export function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
             {adminApi.formatAdminError(keysQ.error)}
           </Alert>
         ) : (
-          <Table striped highlightOnHover withTableBorder>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Prefix</Table.Th>
-                <Table.Th>Scopes</Table.Th>
-                <Table.Th>Created</Table.Th>
-                <Table.Th>Created by</Table.Th>
-                <Table.Th>Last used</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th></Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {(keysQ.data ?? []).map((k) => (
-                <Table.Tr key={k.id}>
-                  <Table.Td>
-                    <Text fw={600}>{k.name ?? "—"}</Text>
-                    {k.note ? <Text size="sm" c="dimmed">{k.note}</Text> : null}
-                  </Table.Td>
-                  <Table.Td>
-                    <Code>{k.prefix}</Code>
-                  </Table.Td>
-                  <Table.Td>
-                    <Group gap={6}>
-                      {k.scopes.map((s) => (
-                        <Badge key={s} variant="light">
-                          {s}
-                        </Badge>
-                      ))}
-                    </Group>
-                  </Table.Td>
-                  <Table.Td>{k.created_at ? formatDateTime(k.created_at) : "unknown"}</Table.Td>
-                  <Table.Td>{k.created_by ?? "unknown"}</Table.Td>
-                  <Table.Td>{k.last_used_at ? formatDateTime(k.last_used_at) : "unknown"}</Table.Td>
-                  <Table.Td>
-                    {k.revoked_at ? (
-                      <Badge color="red" variant="light">
-                        revoked
-                      </Badge>
-                    ) : (
-                      <Badge color="green" variant="light">
-                        active
-                      </Badge>
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <Group justify="flex-end">
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color="red"
-                        disabled={!!k.revoked_at || revokeM.isPending}
-                        onClick={() => {
-                          setConfirmRevoke(k);
-                        }}
-                      >
-                        Revoke
-                      </Button>
-                    </Group>
-                  </Table.Td>
+          <Table.ScrollContainer minWidth={680} type="native">
+            <Table striped highlightOnHover withTableBorder>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Name</Table.Th>
+                  <Table.Th>Prefix</Table.Th>
+                  <Table.Th>Scopes</Table.Th>
+                  <Table.Th>Created</Table.Th>
+                  <Table.Th>Created by</Table.Th>
+                  <Table.Th>Last used</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th></Table.Th>
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+              </Table.Thead>
+              <Table.Tbody>
+                {(keysQ.data ?? []).map((k) => (
+                  <Table.Tr key={k.id}>
+                    <Table.Td>
+                      <Text fw={600}>{k.name ?? "—"}</Text>
+                      {k.note ? <Text size="sm" c="dimmed">{k.note}</Text> : null}
+                    </Table.Td>
+                    <Table.Td>
+                      <Code>{k.prefix}</Code>
+                    </Table.Td>
+                    <Table.Td>
+                      <Group gap={6}>
+                        {k.scopes.map((s) => (
+                          <Badge key={s} variant="light">
+                            {s}
+                          </Badge>
+                        ))}
+                      </Group>
+                    </Table.Td>
+                    <Table.Td>{k.created_at ? formatDateTime(k.created_at) : "unknown"}</Table.Td>
+                    <Table.Td>{k.created_by ?? "unknown"}</Table.Td>
+                    <Table.Td>{k.last_used_at ? formatDateTime(k.last_used_at) : "unknown"}</Table.Td>
+                    <Table.Td>
+                      {k.revoked_at ? (
+                        <Badge color="red" variant="light">
+                          revoked
+                        </Badge>
+                      ) : (
+                        <Badge color="green" variant="light">
+                          active
+                        </Badge>
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      <Group justify="flex-end">
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="red"
+                          disabled={!!k.revoked_at || revokeM.isPending}
+                          onClick={() => {
+                            setConfirmRevoke(k);
+                          }}
+                        >
+                          Revoke
+                        </Button>
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         )}
       </Paper>
 

@@ -4,6 +4,7 @@ import AllLogsTab from './logs/AllLogsTab'
 import RunReportsTab from './logs/RunReportsTab'
 import AuditTab from './logs/AuditTab'
 import { normalizeLogsTab } from './logs/logsUrlState'
+import workspace from '../styles/workspaceChrome.module.css'
 
 export default function LogsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -20,8 +21,8 @@ export default function LogsPage() {
   }
 
   return (
-    <Card withBorder radius="lg" padding="md">
-      <Title order={2} m={0} fz={18} c="gray.9" mb="sm">
+    <Card className={workspace.heroCard} padding="lg">
+      <Title order={1} className={workspace.pageTitle} mb="sm">
         Runs & Logs
       </Title>
 

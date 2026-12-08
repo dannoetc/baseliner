@@ -371,6 +371,10 @@ Backlog for deferred engineering follow-ups.
 
 ## UX Notes Follow-ups
 
+- [ ] Verify Devices evidence after the tenant UI release (`BUG-20261208-002`)
+  - On dev, confirm an unevaluated device displays health and run status without a compliance score. Verify that its inspector shows either reported evidence or the no-evidence state.
+  - Compare the dev inventory with the local Playwright regression covering omitted and null scores, then close the bug.
+
 - [ ] Fix double-encoded command output parsing and rerun the tenant UI suite (`BUG-20261204-003`)
   - Decode JSON string payloads one additional level while preserving raw output for operators.
   - Recheck the full UI suite on CI's Node 22 runtime to separate product failures from local Windows timing/storage issues.

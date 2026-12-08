@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  Collapse,
   Group,
   ScrollArea,
   Select,
@@ -41,6 +42,7 @@ import {
   PolicyPanel,
 } from '../components/policyCenter/PolicyVisualPrimitives'
 import classes from '../styles/policyCenterVisuals.module.css'
+import workspace from '../styles/workspaceChrome.module.css'
 
 type CenterTab = 'policies' | 'baseline-packs' | 'onboarding' | 'assignments'
 
@@ -50,6 +52,7 @@ function getActiveTab(raw: string | null): CenterTab {
 }
 
 function WorkstreamHeader() {
+  const [guideOpen, setGuideOpen] = useState(false)
   const steps = [
     {
       label: 'Step 1',
@@ -79,15 +82,15 @@ function WorkstreamHeader() {
 
   return (
     <PolicyPanel
-      className={classes.heroPanel}
-      title={<Title order={2} m={0} fz={18} c="gray.9">Policies</Title>}
-      subtitle="Build endpoint policy outcomes from one workspace: policy authoring, baseline packs, rollout plans, and assignment visibility."
+      className={`${classes.heroPanel} ${workspace.heroCard}`}
+      title={<Title order={1} className={workspace.pageTitle}>Policies</Title>}
       actions={
-        <Badge variant="light" color="olive" size="lg">
-          Policy Center
-        </Badge>
+        <Button variant="subtle" size="xs" aria-expanded={guideOpen} aria-controls="policy-workflow-guide" onClick={() => setGuideOpen(open => !open)}>
+          {guideOpen ? 'Hide workflow guide' : 'Show workflow guide'}
+        </Button>
       }
     >
+      <Collapse in={guideOpen} id="policy-workflow-guide">
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} className={classes.stepGrid}>
         {steps.map((step) => (
           <div key={step.label} className={classes.stepCard}>
@@ -104,6 +107,7 @@ function WorkstreamHeader() {
           </div>
         ))}
       </SimpleGrid>
+      </Collapse>
     </PolicyPanel>
   )
 }

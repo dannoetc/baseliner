@@ -140,7 +140,7 @@ export default function LoginPage() {
                 </ThemeIcon>
               }
             >
-              <List.Item className={classes.bulletCard}>Microsoft sign-in for normal operator access.</List.Item>
+              <List.Item className={classes.bulletCard}>Single sign-on for normal operator access.</List.Item>
               <List.Item className={classes.bulletCard}>Break-glass admin key path stays available when identity is degraded.</List.Item>
               <List.Item className={classes.bulletCard}>Tenant-aware routing keeps operators on the right control surface.</List.Item>
             </List>
@@ -155,7 +155,7 @@ export default function LoginPage() {
                 Access Baseliner
               </Title>
               <Text fz={13} c="dimmed" mt={6}>
-                Use Microsoft for standard access, or continue with a break-glass admin key.
+                Use single sign-on for standard access, or continue with a break-glass admin key.
               </Text>
             </div>
 
@@ -166,7 +166,7 @@ export default function LoginPage() {
               rightSection={<IconArrowRight size={16} stroke={2.2} />}
               onClick={startDefaultOidcRedirect}
             >
-              Sign in with Microsoft
+              Sign in with SSO
             </Button>
 
             <Text className={classes.sectionLabel}>Break-glass access</Text>

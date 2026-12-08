@@ -1,15 +1,15 @@
 .canvas {
-  --policy-bg: var(--mantine-color-gray-0);
-  --policy-shell-border: rgba(81, 87, 81, 0.12);
-  --policy-panel-bg: var(--mantine-color-white);
-  --policy-panel-border: rgba(81, 87, 81, 0.1);
-  --policy-panel-header: rgba(248, 247, 247, 0.92);
-  --policy-panel-muted: var(--mantine-color-gray-7);
-  --policy-panel-title: var(--mantine-color-gray-9);
-  --policy-table-head: rgba(248, 247, 247, 0.96);
-  --policy-table-hover: rgba(116, 129, 92, 0.06);
-  --policy-table-selected: rgba(116, 129, 92, 0.12);
-  --policy-row-border: rgba(81, 87, 81, 0.1);
+  --policy-bg: var(--bl-surface-inset);
+  --policy-shell-border: var(--bl-border-soft);
+  --policy-panel-bg: var(--bl-surface-card);
+  --policy-panel-border: var(--bl-border-soft);
+  --policy-panel-header: var(--bl-surface-inset);
+  --policy-panel-muted: var(--bl-text-secondary);
+  --policy-panel-title: var(--bl-text-primary);
+  --policy-table-head: var(--bl-surface-inset);
+  --policy-table-hover: var(--bl-surface-hover);
+  --policy-table-selected: var(--bl-surface-selected);
+  --policy-row-border: var(--bl-border-soft);
 
   position: relative;
   border: 1px solid var(--policy-shell-border);
@@ -43,12 +43,13 @@
   padding-top: 0.95rem;
 }
 
-.heroPanel {
-  background: rgba(255, 255, 255, 0.94);
+.heroPanel .panelBody {
+  padding-top: 0;
 }
 
 .heroPanel .panelHeader {
-  background: rgba(255, 255, 255, 0.94);
+  border-bottom: 0;
+  background: var(--bl-surface-card);
 }
 
 .eyebrow {
@@ -60,7 +61,7 @@
 }
 
 .stepGrid {
-  margin-top: 0.1rem;
+  margin-top: var(--bl-space-2);
 }
 
 .stepCard {

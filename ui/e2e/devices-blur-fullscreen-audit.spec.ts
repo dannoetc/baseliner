@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-test('audit background blur intensity and coverage', async ({ page }) => {
+test('device inspector adapts from an interactive split view to a narrow workspace', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('baseliner.apiBaseUrl', '/api')
     localStorage.setItem('baseliner.adminKey', 'test-admin-key')
@@ -68,13 +68,15 @@ test('audit background blur intensity and coverage', async ({ page }) => {
   })
 
   await page.goto('/devices/dev-blur-fs')
-  await expect(page.getByText('ENDPOINT_BLUEPRINT //')).toBeVisible()
-  
-  await page.waitForTimeout(1000)
+  await expect(page.getByRole('heading', { name: 'WS-BLUR-FULLSCREEN' })).toBeVisible()
+  const search = page.getByRole('textbox', { name: 'Search', exact: true })
+  await expect(search).toBeVisible()
+  await page.screenshot({ path: '../.artifacts/ui-audit/devices-inspector-desktop.png' })
 
-  // Capture full page to see the blur coverage
-  await page.screenshot({ path: '../.artifacts/ui-audit/devices-blur-fs-active.png', fullPage: true })
-  
-  // Specifically look at the header area to see if it feels "fullscreen"
-  await page.screenshot({ path: '../.artifacts/ui-audit/devices-blur-fs-header.png', clip: { x: 0, y: 0, width: 1440, height: 200 } })
+  await page.setViewportSize({ width: 390, height: 900 })
+  await expect(search).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Close device details' })).toBeVisible()
+  await page.screenshot({ path: '../.artifacts/ui-audit/devices-inspector-mobile.png' })
+  await page.getByRole('button', { name: 'Close device details' }).click()
+  await expect(page.getByRole('heading', { name: 'Devices', exact: true })).toBeVisible()
 })

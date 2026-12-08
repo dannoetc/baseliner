@@ -1421,36 +1421,38 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
 
             <Divider />
 
-            <Table withTableBorder striped highlightOnHover>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Scope</Table.Th>
-                  <Table.Th>Reason</Table.Th>
-                  <Table.Th>Ends</Table.Th>
-                  <Table.Th>Active</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {windows.length === 0 ? (
+            <Table.ScrollContainer minWidth={680} type="native">
+              <Table withTableBorder striped highlightOnHover>
+                <Table.Thead>
                   <Table.Tr>
-                    <Table.Td colSpan={4}>
-                      <Text size="sm" c="dimmed">
-                        No audit windows configured.
-                      </Text>
-                    </Table.Td>
+                    <Table.Th>Scope</Table.Th>
+                    <Table.Th>Reason</Table.Th>
+                    <Table.Th>Ends</Table.Th>
+                    <Table.Th>Active</Table.Th>
                   </Table.Tr>
-                ) : (
-                  windows.map((row) => (
-                    <Table.Tr key={row.id}>
-                      <Table.Td>{shortScope(row.scope_type, row.scope_id)}</Table.Td>
-                      <Table.Td>{row.reason || '—'}</Table.Td>
-                      <Table.Td>{new Date(row.ends_at).toLocaleString()}</Table.Td>
-                      <Table.Td>{row.is_active ? 'yes' : 'no'}</Table.Td>
+                </Table.Thead>
+                <Table.Tbody>
+                  {windows.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={4}>
+                        <Text size="sm" c="dimmed">
+                          No audit windows configured.
+                        </Text>
+                      </Table.Td>
                     </Table.Tr>
-                  ))
-                )}
-              </Table.Tbody>
-            </Table>
+                  ) : (
+                    windows.map((row) => (
+                      <Table.Tr key={row.id}>
+                        <Table.Td>{shortScope(row.scope_type, row.scope_id)}</Table.Td>
+                        <Table.Td>{row.reason || '—'}</Table.Td>
+                        <Table.Td>{new Date(row.ends_at).toLocaleString()}</Table.Td>
+                        <Table.Td>{row.is_active ? 'yes' : 'no'}</Table.Td>
+                      </Table.Tr>
+                    ))
+                  )}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
           </Stack>
         </Paper>
       </SimpleGrid>
@@ -1508,36 +1510,38 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
             </Alert>
           ) : null}
 
-          <Table withTableBorder striped highlightOnHover>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Time</Table.Th>
-                <Table.Th>Dry run</Table.Th>
-                <Table.Th>Keep days</Table.Th>
-                <Table.Th>Keep runs/device</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {runs.length === 0 ? (
+          <Table.ScrollContainer minWidth={680} type="native">
+            <Table withTableBorder striped highlightOnHover>
+              <Table.Thead>
                 <Table.Tr>
-                  <Table.Td colSpan={4}>
-                    <Text size="sm" c="dimmed">
-                      No prune runs recorded yet.
-                    </Text>
-                  </Table.Td>
+                  <Table.Th>Time</Table.Th>
+                  <Table.Th>Dry run</Table.Th>
+                  <Table.Th>Keep days</Table.Th>
+                  <Table.Th>Keep runs/device</Table.Th>
                 </Table.Tr>
-              ) : (
-                runs.map((run) => (
-                  <Table.Tr key={run.id}>
-                    <Table.Td>{new Date(run.executed_at).toLocaleString()}</Table.Td>
-                    <Table.Td>{run.dry_run ? 'yes' : 'no'}</Table.Td>
-                    <Table.Td>{run.keep_days}</Table.Td>
-                    <Table.Td>{run.keep_runs_per_device}</Table.Td>
+              </Table.Thead>
+              <Table.Tbody>
+                {runs.length === 0 ? (
+                  <Table.Tr>
+                    <Table.Td colSpan={4}>
+                      <Text size="sm" c="dimmed">
+                        No prune runs recorded yet.
+                      </Text>
+                    </Table.Td>
                   </Table.Tr>
-                ))
-              )}
-            </Table.Tbody>
-          </Table>
+                ) : (
+                  runs.map((run) => (
+                    <Table.Tr key={run.id}>
+                      <Table.Td>{new Date(run.executed_at).toLocaleString()}</Table.Td>
+                      <Table.Td>{run.dry_run ? 'yes' : 'no'}</Table.Td>
+                      <Table.Td>{run.keep_days}</Table.Td>
+                      <Table.Td>{run.keep_runs_per_device}</Table.Td>
+                    </Table.Tr>
+                  ))
+                )}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         </Stack>
       </Paper>
 
@@ -1612,55 +1616,57 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
               </Button>
             </Group>
 
-            <Table withTableBorder>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Application</Table.Th>
-                  <Table.Th>Why now</Table.Th>
-                  <Table.Th>Suggested path</Table.Th>
-                  <Table.Th>Action</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {onboardingSuggestions.map((suggestion) => {
-                  const row = applicationRowByKey.get(suggestion.key)
-                  return (
-                    <Table.Tr key={suggestion.key}>
-                      <Table.Td>
-                        <Stack gap={2}>
-                          <Text size="sm" fw={600}>
-                            {suggestion.name}
-                          </Text>
-                          <Text size="xs" c="dimmed">
-                            {suggestion.context}
-                          </Text>
-                        </Stack>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="sm">{suggestion.reason}</Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="sm">{suggestion.action}</Text>
-                      </Table.Td>
-                      <Table.Td>
-                        {row ? (
-                          <Button
-                            size="xs"
-                            variant="light"
-                            color={row.ownership.state === 'library_managed' ? 'teal' : 'olive'}
-                            onClick={() => openPolicyModal(buildPolicyActionContextFromRow(row))}
-                          >
-                            {suggestion.ctaLabel}
-                          </Button>
-                        ) : (
-                          '—'
-                        )}
-                      </Table.Td>
-                    </Table.Tr>
-                  )
-                })}
-              </Table.Tbody>
-            </Table>
+            <Table.ScrollContainer minWidth={680} type="native">
+              <Table withTableBorder>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Application</Table.Th>
+                    <Table.Th>Why now</Table.Th>
+                    <Table.Th>Suggested path</Table.Th>
+                    <Table.Th>Action</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {onboardingSuggestions.map((suggestion) => {
+                    const row = applicationRowByKey.get(suggestion.key)
+                    return (
+                      <Table.Tr key={suggestion.key}>
+                        <Table.Td>
+                          <Stack gap={2}>
+                            <Text size="sm" fw={600}>
+                              {suggestion.name}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {suggestion.context}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm">{suggestion.reason}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm">{suggestion.action}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          {row ? (
+                            <Button
+                              size="xs"
+                              variant="light"
+                              color={row.ownership.state === 'library_managed' ? 'teal' : 'olive'}
+                              onClick={() => openPolicyModal(buildPolicyActionContextFromRow(row))}
+                            >
+                              {suggestion.ctaLabel}
+                            </Button>
+                          ) : (
+                            '—'
+                          )}
+                        </Table.Td>
+                      </Table.Tr>
+                    )
+                  })}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
           </Paper>
         ) : null}
 
@@ -1671,118 +1677,120 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
           </Alert>
         ) : null}
 
-        <Table withTableBorder>
-          <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Application</Table.Th>
-                <Table.Th>Devices</Table.Th>
-                <Table.Th>Ownership</Table.Th>
-                <Table.Th>Freshness</Table.Th>
-                <Table.Th>Version</Table.Th>
-                <Table.Th>Next step</Table.Th>
-                <Table.Th>Action</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {offerSourceFilter === 'windows_update' ? (
+        <Table.ScrollContainer minWidth={680} type="native">
+          <Table withTableBorder>
+            <Table.Thead>
                 <Table.Tr>
-                  <Table.Td colSpan={7}>
-                    <Text size="sm" c="dimmed">
-                      The applications view groups winget-backed software updates only. Switch the
-                      source filter back to `All sources` or `winget` to review application
-                    ownership.
-                  </Text>
-                </Table.Td>
+                  <Table.Th>Application</Table.Th>
+                  <Table.Th>Devices</Table.Th>
+                  <Table.Th>Ownership</Table.Th>
+                  <Table.Th>Freshness</Table.Th>
+                  <Table.Th>Version</Table.Th>
+                  <Table.Th>Next step</Table.Th>
+                  <Table.Th>Action</Table.Th>
                 </Table.Tr>
-              ) : visibleApplicationRows.length === 0 ? (
-                <Table.Tr>
-                  <Table.Td colSpan={7}>
-                    <Text size="sm" c="dimmed">
-                      No application rows match the current filters. Queue a scan to populate winget
-                      offers, or broaden the filters.
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
-            ) : (
-              visibleApplicationRows.map((row) => (
-                <Table.Tr key={row.key}>
-                  <Table.Td>
-                    <Stack gap={2}>
-                      <Text size="sm" fw={600}>
-                        {row.name}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {row.offerCount} offer row{row.offerCount === 1 ? '' : 's'} on {row.deviceLabel}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>
-                    <Stack gap={2}>
-                      <Text size="sm">{row.deviceLabel}</Text>
-                      <Text size="xs" c="dimmed">
-                        {row.rebootRequiredCount > 0
-                          ? `${row.rebootRequiredCount} require reboot`
-                          : 'No reboot required'}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>
-                    <Stack gap={2}>
-                      <Badge variant="light" color={row.ownership.tone}>
-                        {row.ownership.label}
-                      </Badge>
-                      <Text size="xs" c="dimmed">
-                        {row.ownership.detail}
-                      </Text>
-                      {row.libraryHref ? (
-                        <Anchor size="xs" component={Link} to={row.libraryHref}>
-                          Library item
-                        </Anchor>
-                      ) : null}
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>
-                    <Stack gap={2}>
-                      <Badge variant="light" color={row.freshness.tone}>
-                        {row.freshness.label}
-                      </Badge>
-                      <Text size="xs" c="dimmed">
-                        {row.freshness.detail}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>{row.versionLabel}</Table.Td>
-                  <Table.Td>
-                    <Stack gap={2}>
-                      <Text size="sm" fw={600}>
-                        {row.maintenanceLabel}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {row.maintenanceDetail}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>
-                    {row.ownership.state === 'managed_by_policy' ? (
+              </Table.Thead>
+              <Table.Tbody>
+                {offerSourceFilter === 'windows_update' ? (
+                  <Table.Tr>
+                    <Table.Td colSpan={7}>
                       <Text size="sm" c="dimmed">
-                        Governed
-                      </Text>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color={row.ownership.state === 'library_managed' ? 'teal' : 'olive'}
-                        onClick={() => openPolicyModal(buildPolicyActionContextFromRow(row))}
-                      >
-                        {managementButtonLabel(row.ownership.state)}
-                      </Button>
-                    )}
+                        The applications view groups winget-backed software updates only. Switch the
+                        source filter back to `All sources` or `winget` to review application
+                      ownership.
+                    </Text>
+                  </Table.Td>
+                  </Table.Tr>
+                ) : visibleApplicationRows.length === 0 ? (
+                  <Table.Tr>
+                    <Table.Td colSpan={7}>
+                      <Text size="sm" c="dimmed">
+                        No application rows match the current filters. Queue a scan to populate winget
+                        offers, or broaden the filters.
+                    </Text>
                   </Table.Td>
                 </Table.Tr>
-              ))
-            )}
-          </Table.Tbody>
-        </Table>
+              ) : (
+                visibleApplicationRows.map((row) => (
+                  <Table.Tr key={row.key}>
+                    <Table.Td>
+                      <Stack gap={2}>
+                        <Text size="sm" fw={600}>
+                          {row.name}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {row.offerCount} offer row{row.offerCount === 1 ? '' : 's'} on {row.deviceLabel}
+                        </Text>
+                      </Stack>
+                    </Table.Td>
+                    <Table.Td>
+                      <Stack gap={2}>
+                        <Text size="sm">{row.deviceLabel}</Text>
+                        <Text size="xs" c="dimmed">
+                          {row.rebootRequiredCount > 0
+                            ? `${row.rebootRequiredCount} require reboot`
+                            : 'No reboot required'}
+                        </Text>
+                      </Stack>
+                    </Table.Td>
+                    <Table.Td>
+                      <Stack gap={2}>
+                        <Badge variant="light" color={row.ownership.tone}>
+                          {row.ownership.label}
+                        </Badge>
+                        <Text size="xs" c="dimmed">
+                          {row.ownership.detail}
+                        </Text>
+                        {row.libraryHref ? (
+                          <Anchor size="xs" component={Link} to={row.libraryHref}>
+                            Library item
+                          </Anchor>
+                        ) : null}
+                      </Stack>
+                    </Table.Td>
+                    <Table.Td>
+                      <Stack gap={2}>
+                        <Badge variant="light" color={row.freshness.tone}>
+                          {row.freshness.label}
+                        </Badge>
+                        <Text size="xs" c="dimmed">
+                          {row.freshness.detail}
+                        </Text>
+                      </Stack>
+                    </Table.Td>
+                    <Table.Td>{row.versionLabel}</Table.Td>
+                    <Table.Td>
+                      <Stack gap={2}>
+                        <Text size="sm" fw={600}>
+                          {row.maintenanceLabel}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {row.maintenanceDetail}
+                        </Text>
+                      </Stack>
+                    </Table.Td>
+                    <Table.Td>
+                      {row.ownership.state === 'managed_by_policy' ? (
+                        <Text size="sm" c="dimmed">
+                          Governed
+                        </Text>
+                      ) : (
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color={row.ownership.state === 'library_managed' ? 'teal' : 'olive'}
+                          onClick={() => openPolicyModal(buildPolicyActionContextFromRow(row))}
+                        >
+                          {managementButtonLabel(row.ownership.state)}
+                        </Button>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                ))
+              )}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
 
         {hasApplicationOverflow ? (
           <Group justify="space-between" mt="sm">
@@ -1864,107 +1872,109 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
 
             {showOfferInventory ? (
               <ScrollArea h={420} type="auto">
-                <Table withTableBorder>
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Device</Table.Th>
-                      <Table.Th>Source</Table.Th>
-                      <Table.Th>Title</Table.Th>
-                      <Table.Th>Version</Table.Th>
-                      <Table.Th>Ownership</Table.Th>
-                      <Table.Th>Freshness</Table.Th>
-                      <Table.Th>Action</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {filteredOffers.length === 0 ? (
+                <Table.ScrollContainer minWidth={680} type="native">
+                  <Table withTableBorder>
+                    <Table.Thead>
                       <Table.Tr>
-                        <Table.Td colSpan={7}>
-                          <Text size="sm" c="dimmed">
-                            {offers.length === 0
-                              ? 'No detected updates yet. Queue a scan to populate this view.'
-                              : 'No detected updates match the current hostname filter.'}
-                          </Text>
-                        </Table.Td>
+                        <Table.Th>Device</Table.Th>
+                        <Table.Th>Source</Table.Th>
+                        <Table.Th>Title</Table.Th>
+                        <Table.Th>Version</Table.Th>
+                        <Table.Th>Ownership</Table.Th>
+                        <Table.Th>Freshness</Table.Th>
+                        <Table.Th>Action</Table.Th>
                       </Table.Tr>
-                    ) : (
-                      filteredOffers.map((row) => {
-                        const ownership = mapOfferOwnership(row)
-                        const freshness = mapOfferFreshness(row)
-                        const libraryItem =
-                          row.ownership_library_item_id &&
-                          softwareLibraryById.has(row.ownership_library_item_id)
-                            ? softwareLibraryById.get(row.ownership_library_item_id) ?? null
-                            : null
-                        const libraryHref = libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null
-                        const primaryDeviceLabel = row.device_hostname || shortId(row.device_id)
-                        const secondaryDeviceLabel = row.device_hostname ? shortId(row.device_id) : null
-                        const showManageAction =
-                          row.source === 'winget' && ownership.state !== 'managed_by_policy'
-                        return (
-                          <Table.Tr key={row.id}>
-                            <Table.Td>
-                              <Stack gap={2}>
-                                <Anchor component={Link} to={`/devices/${row.device_id}`} size="sm">
-                                  {primaryDeviceLabel}
-                                </Anchor>
-                                {secondaryDeviceLabel ? (
-                                  <Text size="xs" c="dimmed">
-                                    {secondaryDeviceLabel}
-                                  </Text>
-                                ) : null}
-                              </Stack>
-                            </Table.Td>
-                            <Table.Td>{prettySource(row.source)}</Table.Td>
-                            <Table.Td>{row.title}</Table.Td>
-                            <Table.Td>{row.available_version || row.current_version || '—'}</Table.Td>
-                            <Table.Td>
-                              <Stack gap={2}>
-                                <Badge variant="light" color={ownership.tone}>
-                                  {ownership.label}
-                                </Badge>
-                                <Text size="xs" c="dimmed">
-                                  {ownership.detail}
-                                </Text>
-                                {libraryHref ? (
-                                  <Anchor size="xs" component={Link} to={libraryHref}>
-                                    Library item
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {filteredOffers.length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={7}>
+                            <Text size="sm" c="dimmed">
+                              {offers.length === 0
+                                ? 'No detected updates yet. Queue a scan to populate this view.'
+                                : 'No detected updates match the current hostname filter.'}
+                            </Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ) : (
+                        filteredOffers.map((row) => {
+                          const ownership = mapOfferOwnership(row)
+                          const freshness = mapOfferFreshness(row)
+                          const libraryItem =
+                            row.ownership_library_item_id &&
+                            softwareLibraryById.has(row.ownership_library_item_id)
+                              ? softwareLibraryById.get(row.ownership_library_item_id) ?? null
+                              : null
+                          const libraryHref = libraryItem ? buildSoftwareLibraryItemHref(libraryItem) : null
+                          const primaryDeviceLabel = row.device_hostname || shortId(row.device_id)
+                          const secondaryDeviceLabel = row.device_hostname ? shortId(row.device_id) : null
+                          const showManageAction =
+                            row.source === 'winget' && ownership.state !== 'managed_by_policy'
+                          return (
+                            <Table.Tr key={row.id}>
+                              <Table.Td>
+                                <Stack gap={2}>
+                                  <Anchor component={Link} to={`/devices/${row.device_id}`} size="sm">
+                                    {primaryDeviceLabel}
                                   </Anchor>
-                                ) : null}
-                              </Stack>
-                            </Table.Td>
-                            <Table.Td>
-                              <Stack gap={2}>
-                                <Badge variant="light" color={freshness.tone}>
-                                  {freshness.label}
-                                </Badge>
-                                <Text size="xs" c="dimmed">
-                                  {freshness.detail}
-                                </Text>
-                              </Stack>
-                            </Table.Td>
-                            <Table.Td>
-                              {showManageAction ? (
-                                <Button
-                                  size="xs"
-                                  variant="light"
-                                  color={ownership.state === 'library_managed' ? 'teal' : 'olive'}
-                                  onClick={() => openPolicyModal(buildPolicyActionContextFromOffer(row))}
-                                >
-                                  {managementButtonLabel(ownership.state)}
-                                </Button>
-                              ) : (
-                                <Text size="sm" c="dimmed">
-                                  {row.source === 'windows_update' ? 'OS patch' : 'Governed'}
-                                </Text>
-                              )}
-                            </Table.Td>
-                          </Table.Tr>
-                        )
-                      })
-                    )}
-                  </Table.Tbody>
-                </Table>
+                                  {secondaryDeviceLabel ? (
+                                    <Text size="xs" c="dimmed">
+                                      {secondaryDeviceLabel}
+                                    </Text>
+                                  ) : null}
+                                </Stack>
+                              </Table.Td>
+                              <Table.Td>{prettySource(row.source)}</Table.Td>
+                              <Table.Td>{row.title}</Table.Td>
+                              <Table.Td>{row.available_version || row.current_version || '—'}</Table.Td>
+                              <Table.Td>
+                                <Stack gap={2}>
+                                  <Badge variant="light" color={ownership.tone}>
+                                    {ownership.label}
+                                  </Badge>
+                                  <Text size="xs" c="dimmed">
+                                    {ownership.detail}
+                                  </Text>
+                                  {libraryHref ? (
+                                    <Anchor size="xs" component={Link} to={libraryHref}>
+                                      Library item
+                                    </Anchor>
+                                  ) : null}
+                                </Stack>
+                              </Table.Td>
+                              <Table.Td>
+                                <Stack gap={2}>
+                                  <Badge variant="light" color={freshness.tone}>
+                                    {freshness.label}
+                                  </Badge>
+                                  <Text size="xs" c="dimmed">
+                                    {freshness.detail}
+                                  </Text>
+                                </Stack>
+                              </Table.Td>
+                              <Table.Td>
+                                {showManageAction ? (
+                                  <Button
+                                    size="xs"
+                                    variant="light"
+                                    color={ownership.state === 'library_managed' ? 'teal' : 'olive'}
+                                    onClick={() => openPolicyModal(buildPolicyActionContextFromOffer(row))}
+                                  >
+                                    {managementButtonLabel(ownership.state)}
+                                  </Button>
+                                ) : (
+                                  <Text size="sm" c="dimmed">
+                                    {row.source === 'windows_update' ? 'OS patch' : 'Governed'}
+                                  </Text>
+                                )}
+                              </Table.Td>
+                            </Table.Tr>
+                          )
+                        })
+                      )}
+                    </Table.Tbody>
+                  </Table>
+                </Table.ScrollContainer>
               </ScrollArea>
             ) : (
               <Alert color="gray" variant="light">
@@ -2017,58 +2027,60 @@ export default function OperationsPanel({ tenantId }: OperationsPanelProps) {
             </Group>
 
             <ScrollArea h={420} type="auto">
-              <Table withTableBorder>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Device</Table.Th>
-                    <Table.Th>Action</Table.Th>
-                    <Table.Th>Status</Table.Th>
-                    <Table.Th>Started</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {filteredHistory.length === 0 ? (
+              <Table.ScrollContainer minWidth={680} type="native">
+                <Table withTableBorder>
+                  <Table.Thead>
                     <Table.Tr>
-                      <Table.Td colSpan={4}>
-                        <Text size="sm" c="dimmed">
-                          No update command history matches the current filter.
-                        </Text>
-                      </Table.Td>
+                      <Table.Th>Device</Table.Th>
+                      <Table.Th>Action</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Started</Table.Th>
                     </Table.Tr>
-                  ) : (
-                    filteredHistory.map((row) => (
-                      <Table.Tr key={row.command_id}>
-                        <Table.Td>
-                          <Stack gap={2}>
-                            <Text size="sm">{row.device_hostname || shortId(row.device_id)}</Text>
-                            {row.device_hostname ? (
-                              <Text size="xs" c="dimmed">
-                                {shortId(row.device_id)}
-                              </Text>
-                            ) : null}
-                          </Stack>
-                        </Table.Td>
-                        <Table.Td>
-                          <Text size="sm" tt="capitalize">
-                            {row.action}
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {filteredHistory.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={4}>
+                          <Text size="sm" c="dimmed">
+                            No update command history matches the current filter.
                           </Text>
                         </Table.Td>
-                        <Table.Td>
-                          <Badge color={historyBadgeColor(row.status)}>{row.status}</Badge>
-                        </Table.Td>
-                        <Table.Td>
-                          <Stack gap={2}>
-                            <Text size="sm">{relativeTimeLabelFrom(row.created_at)}</Text>
-                            <Text size="xs" c="dimmed">
-                              {formatTimestampLabel(row.created_at)}
-                            </Text>
-                          </Stack>
-                        </Table.Td>
                       </Table.Tr>
-                    ))
-                  )}
-                </Table.Tbody>
-              </Table>
+                    ) : (
+                      filteredHistory.map((row) => (
+                        <Table.Tr key={row.command_id}>
+                          <Table.Td>
+                            <Stack gap={2}>
+                              <Text size="sm">{row.device_hostname || shortId(row.device_id)}</Text>
+                              {row.device_hostname ? (
+                                <Text size="xs" c="dimmed">
+                                  {shortId(row.device_id)}
+                                </Text>
+                              ) : null}
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="sm" tt="capitalize">
+                              {row.action}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge color={historyBadgeColor(row.status)}>{row.status}</Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Stack gap={2}>
+                              <Text size="sm">{relativeTimeLabelFrom(row.created_at)}</Text>
+                              <Text size="xs" c="dimmed">
+                                {formatTimestampLabel(row.created_at)}
+                              </Text>
+                            </Stack>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
             </ScrollArea>
           </Stack>
         </Paper>
